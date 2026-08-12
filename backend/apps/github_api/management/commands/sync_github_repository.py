@@ -1,0 +1,67 @@
+import os
+
+from django.core.management.base import BaseCommand, CommandError
+
+from apps.github_api.client import GitHubAPIError, GitHubClient
+from apps.github_api.services import GitHubRepositoryService
+from apps.projects.models import Project
+from apps.repositories.services import RepositorySyncError, RepositorySyncService
+
+
+class Command(BaseCommand):
+    help = "Synchronize a GitHub repository and its contributors and commits."
+
+    def add_arguments(self, parser):
+        parser.add_argument("owner", help="GitHub repository owner")
+        parser.add_argument("repository", help="GitHub repository name")
+        parser.add_argument(
+            "--project",
+            type=int,
+            required=True,
+            help="ID of the existing Project to associate with the repository",
+        )
+
+    def handle(self, *args, **options):
+        owner = options["owner"].strip()
+        repository_name = options["repository"].strip()
+        if not owner or not repository_name:
+            raise CommandError("Owner and repository must not be empty.")
+
+        try:
+            project = Project.objects.get(pk=options["project"])
+        except Project.DoesNotExist as exc:
+            raise CommandError(
+                f"Project with id {options['project']} does not exist."
+            ) from exc
+
+        token = os.getenv("GITHUB_TOKEN")
+        if not token:
+            raise CommandError(
+                "GITHUB_TOKEN is not configured in the environment."
+            )
+
+        github_service = GitHubRepositoryService(GitHubClient(token=token))
+        try:
+            snapshot = github_service.fetch(owner, repository_name)
+            result = RepositorySyncService().persist(project, snapshot)
+        except (GitHubAPIError, RepositorySyncError) as exc:
+            raise CommandError(str(exc)) from exc
+
+        self.stdout.write(
+            f"Repositorio encontrado: {snapshot.repository.owner}/"
+            f"{snapshot.repository.name}\n"
+        )
+        self.stdout.write(f"Contributors obtenidos: {len(snapshot.contributors)}")
+        self.stdout.write(f"Commits obtenidos: {len(snapshot.commits)}\n")
+        self.stdout.write("Repository guardado: 1")
+        self.stdout.write(
+            f"Contributors creados: {result.contributors_created}"
+        )
+        self.stdout.write(
+            f"Contributors actualizados: {result.contributors_updated}"
+        )
+        self.stdout.write(f"Commits creados: {result.commits_created}")
+        self.stdout.write(f"Commits existentes: {result.commits_existing}\n")
+        self.stdout.write(
+            self.style.SUCCESS("Sincronización completada correctamente.")
+        )

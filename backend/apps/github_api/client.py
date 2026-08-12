@@ -1,0 +1,178 @@
+from collections.abc import Mapping
+from urllib.parse import quote
+
+import requests
+
+
+class GitHubAPIError(Exception):
+    """Base exception for GitHub API failures."""
+
+
+class GitHubNotFoundError(GitHubAPIError):
+    pass
+
+
+class GitHubAuthenticationError(GitHubAPIError):
+    pass
+
+
+class GitHubPermissionError(GitHubAPIError):
+    pass
+
+
+class GitHubRateLimitError(GitHubAPIError):
+    pass
+
+
+class GitHubInvalidResponseError(GitHubAPIError):
+    pass
+
+
+class GitHubClient:
+    base_url = "https://api.github.com"
+    api_version = "2026-03-10"
+
+    def __init__(self, token, session=None, timeout=30):
+        self.session = session or requests.Session()
+        self.timeout = timeout
+        self.headers = {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": self.api_version,
+            "User-Agent": "TFG-Git-Analytics",
+        }
+        if token:
+            self.headers["Authorization"] = f"Bearer {token}"
+
+    def get_repository(self, owner, repository):
+        return self._get_json(self._repository_path(owner, repository))
+
+    def iter_contributors(self, owner, repository):
+        yield from self._paginate(
+            f"{self._repository_path(owner, repository)}/contributors"
+        )
+
+    def get_user(self, username):
+        return self._get_json(f"/users/{quote(username, safe='')}")
+
+    def iter_commits(self, owner, repository):
+        yield from self._paginate(
+            f"{self._repository_path(owner, repository)}/commits"
+        )
+
+    def get_commit(self, owner, repository, sha):
+        path = f"{self._repository_path(owner, repository)}/commits/{quote(sha, safe='')}"
+        response = self._request(self._url(path), params={"per_page": 100})
+        commit = self._decode_object(response)
+        files = commit.get("files") or []
+        if not isinstance(files, list):
+            raise GitHubInvalidResponseError(
+                "GitHub commit data contains an invalid files list."
+            )
+        files = list(files)
+
+        next_url = response.links.get("next", {}).get("url")
+        while next_url:
+            response = self._request(next_url)
+            page = self._decode_object(response)
+            page_files = page.get("files") or []
+            if not isinstance(page_files, list):
+                raise GitHubInvalidResponseError(
+                    "GitHub commit data contains an invalid files list."
+                )
+            files.extend(page_files)
+            next_url = response.links.get("next", {}).get("url")
+
+        commit["files"] = files
+        return commit
+
+    def _repository_path(self, owner, repository):
+        return f"/repos/{quote(owner, safe='')}/{quote(repository, safe='')}"
+
+    def _paginate(self, path):
+        url = self._url(path)
+        params = {"per_page": 100}
+
+        while url:
+            response = self._request(url, params=params)
+            payload = self._decode_json(response)
+            if not isinstance(payload, list):
+                raise GitHubInvalidResponseError(
+                    "GitHub returned an invalid paginated response."
+                )
+
+            yield from payload
+            url = response.links.get("next", {}).get("url")
+            params = None
+
+    def _get_json(self, path):
+        response = self._request(self._url(path))
+        return self._decode_object(response)
+
+    def _decode_object(self, response):
+        payload = self._decode_json(response)
+        if not isinstance(payload, dict):
+            raise GitHubInvalidResponseError(
+                "GitHub returned an invalid object response."
+            )
+        return dict(payload)
+
+    def _request(self, url, params=None):
+        try:
+            response = self.session.get(
+                url,
+                headers=self.headers,
+                params=params,
+                timeout=self.timeout,
+            )
+        except requests.RequestException as exc:
+            raise GitHubAPIError(f"Could not connect to GitHub: {exc}") from exc
+
+        if 200 <= response.status_code < 300:
+            return response
+
+        message = self._error_message(response)
+        if response.status_code == 401:
+            raise GitHubAuthenticationError(
+                f"GitHub rejected the token: {message}"
+            )
+        if response.status_code == 404:
+            raise GitHubNotFoundError(
+                f"GitHub repository or resource not found: {message}"
+            )
+        if response.status_code in (403, 429):
+            rate_limited = (
+                response.headers.get("X-RateLimit-Remaining") == "0"
+                or "rate limit" in message.lower()
+            )
+            if rate_limited:
+                raise GitHubRateLimitError(f"GitHub rate limit exceeded: {message}")
+            raise GitHubPermissionError(f"GitHub denied access: {message}")
+
+        raise GitHubAPIError(
+            f"Unexpected GitHub HTTP error {response.status_code}: {message}"
+        )
+
+    def _decode_json(self, response):
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise GitHubInvalidResponseError(
+                "GitHub returned a response that is not valid JSON."
+            ) from exc
+
+    def _error_message(self, response):
+        try:
+            payload = response.json()
+        except ValueError:
+            return response.reason or "No error details were provided."
+
+        if isinstance(payload, Mapping):
+            message = payload.get("message")
+            if isinstance(message, str) and message:
+                return message
+        return response.reason or "No error details were provided."
+
+    def _url(self, path):
+        if path.startswith("http://") or path.startswith("https://"):
+            return path
+        return f"{self.base_url}/{path.lstrip('/')}"
