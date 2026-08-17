@@ -1,0 +1,65 @@
+import argparse
+from datetime import date
+
+from .generator import GenerationConfig, GenerationError, SyntheticRepositoryGenerator
+
+
+def parse_date(value):
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            "start date must use YYYY-MM-DD format"
+        ) from exc
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="python -m synthetic_generator",
+        description="Generate local synthetic Git repositories.",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    generate_parser = subparsers.add_parser(
+        "generate",
+        help="generate a synthetic repository",
+    )
+    generate_parser.add_argument("--name", required=True)
+    generate_parser.add_argument("--scenario", required=True, choices=("balanced",))
+    generate_parser.add_argument("--contributors", required=True, type=int)
+    generate_parser.add_argument("--commits", required=True, type=int)
+    generate_parser.add_argument("--days", required=True, type=int)
+    generate_parser.add_argument("--start-date", required=True, type=parse_date)
+    generate_parser.add_argument("--seed", type=int)
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    config = GenerationConfig(
+        name=args.name,
+        scenario=args.scenario,
+        contributor_count=args.contributors,
+        commit_count=args.commits,
+        duration_days=args.days,
+        start_date=args.start_date,
+        seed=args.seed,
+    )
+    try:
+        result = SyntheticRepositoryGenerator().generate(config)
+    except GenerationError as exc:
+        parser.error(str(exc))
+
+    print("Repositorio sintético generado correctamente.\n")
+    print(f"Nombre: {result.name}")
+    print(f"Escenario: {result.scenario}")
+    print(f"Contributors: {result.contributor_count}")
+    print(f"Commits: {result.commit_count}")
+    print(f"Duración simulada: {result.duration_days} días\n")
+    print("Ruta:")
+    print(result.path)
+
+
+if __name__ == "__main__":
+    main()

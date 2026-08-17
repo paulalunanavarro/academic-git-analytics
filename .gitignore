@@ -23,3 +23,7 @@ Thumbs.db
 
 .env
 AGENTS.md
+
+# Synthetic repositories
+synthetic_generator/output/*
+!synthetic_generator/output/.gitkeep
