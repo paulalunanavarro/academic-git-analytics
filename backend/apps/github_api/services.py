@@ -17,7 +17,7 @@ class GitHubRepositoryData:
 
 @dataclass(frozen=True)
 class GitHubContributorData:
-    github_username: str
+    github_username: str | None
     display_name: str
     email: str
     avatar_url: str
@@ -56,7 +56,7 @@ class GitHubRepositoryService:
         for payload in self.client.iter_contributors(owner, repository):
             contributor = self._load_contributor(payload)
             if contributor:
-                contributors[contributor.github_username.casefold()] = contributor
+                contributors[self._contributor_key(contributor)] = contributor
 
         commits = []
         for summary in self.client.iter_commits(owner, repository):
@@ -65,13 +65,22 @@ class GitHubRepositoryService:
             commit = self._transform_commit(detail)
             commits.append(commit)
 
-            username = commit.contributor_username
-            if username and username.casefold() not in contributors:
-                contributor = self._load_contributor(
-                    detail.get("author") or {"login": username}
-                )
+            identity = self._commit_contributor_key(commit)
+            if identity and identity not in contributors:
+                if commit.contributor_username:
+                    contributor = self._load_contributor(
+                        detail.get("author")
+                        or {"login": commit.contributor_username}
+                    )
+                else:
+                    contributor = GitHubContributorData(
+                        github_username=None,
+                        display_name=commit.author_name,
+                        email=commit.author_email,
+                        avatar_url="",
+                    )
                 if contributor:
-                    contributors[username.casefold()] = contributor
+                    contributors[identity] = contributor
 
         return GitHubRepositorySnapshot(
             repository=repository_data,
@@ -87,7 +96,16 @@ class GitHubRepositoryService:
 
         username = payload.get("login")
         if not isinstance(username, str) or not username:
-            return None
+            display_name = self._optional_string(payload.get("name"))
+            email = self._optional_string(payload.get("email"))
+            if not display_name and not email:
+                return None
+            return GitHubContributorData(
+                github_username=None,
+                display_name=display_name,
+                email=email,
+                avatar_url=self._optional_string(payload.get("avatar_url")),
+            )
 
         try:
             user = self.client.get_user(username)
@@ -102,6 +120,22 @@ class GitHubRepositoryService:
                 user.get("avatar_url") or payload.get("avatar_url")
             ),
         )
+
+    def _contributor_key(self, contributor):
+        if contributor.github_username:
+            return ("username", contributor.github_username.casefold())
+        if contributor.email:
+            return ("email", contributor.email.casefold())
+        return ("name", contributor.display_name.casefold())
+
+    def _commit_contributor_key(self, commit):
+        if commit.contributor_username:
+            return ("username", commit.contributor_username.casefold())
+        if commit.author_email:
+            return ("email", commit.author_email.casefold())
+        if commit.author_name:
+            return ("name", commit.author_name.casefold())
+        return None
 
     def _transform_repository(self, payload):
         owner = payload.get("owner")

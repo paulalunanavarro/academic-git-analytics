@@ -36,6 +36,17 @@ def api_response(status_code, payload, *, links=None, headers=None, reason=""):
 
 
 class GitHubClientTests(SimpleTestCase):
+    def test_contributors_request_includes_anonymous_authors(self):
+        session = Mock()
+        session.get.return_value = api_response(200, [])
+
+        list(GitHubClient(None, session=session).iter_contributors("owner", "repo"))
+
+        self.assertEqual(
+            session.get.call_args.kwargs["params"],
+            {"per_page": 100, "anon": "1"},
+        )
+
     def test_paginated_commits_follow_next_link(self):
         session = Mock()
         session.get.side_effect = [
@@ -161,6 +172,42 @@ class FakeGitHubClient:
         }
 
 
+class AnonymousGitHubClient(FakeGitHubClient):
+    def __init__(self, *, email="student1@example.test"):
+        self.email = email
+
+    def iter_contributors(self, owner, repository):
+        return iter(
+            [
+                {
+                    "name": "Student 1",
+                    "email": self.email,
+                    "type": "Anonymous",
+                    "contributions": 1,
+                }
+            ]
+        )
+
+    def iter_commits(self, owner, repository):
+        return iter([{"sha": "anonymous123"}])
+
+    def get_commit(self, owner, repository, sha):
+        return {
+            "sha": sha,
+            "author": None,
+            "commit": {
+                "message": "Synthetic commit",
+                "author": {
+                    "name": "Student 1",
+                    "email": self.email,
+                    "date": "2026-03-01T09:00:00Z",
+                },
+            },
+            "stats": {"additions": 4, "deletions": 1},
+            "files": [{"filename": "src/main.py"}],
+        }
+
+
 class GitHubRepositoryServiceTests(SimpleTestCase):
     def test_transforms_repository_contributors_and_detailed_commits(self):
         snapshot = GitHubRepositoryService(FakeGitHubClient()).fetch("owner", "repo")
@@ -175,6 +222,29 @@ class GitHubRepositoryServiceTests(SimpleTestCase):
         self.assertEqual(snapshot.commits[0].deletions, 2)
         self.assertEqual(snapshot.commits[0].files_changed, 2)
         self.assertEqual(snapshot.commits[0].contributor_username, "alice")
+
+    def test_transforms_anonymous_contributor_with_email(self):
+        snapshot = GitHubRepositoryService(AnonymousGitHubClient()).fetch(
+            "owner", "synthetic"
+        )
+
+        self.assertEqual(len(snapshot.contributors), 1)
+        contributor = snapshot.contributors[0]
+        self.assertIsNone(contributor.github_username)
+        self.assertEqual(contributor.display_name, "Student 1")
+        self.assertEqual(contributor.email, "student1@example.test")
+        self.assertEqual(contributor.avatar_url, "")
+        self.assertIsNone(snapshot.commits[0].contributor_username)
+
+    def test_uses_name_as_anonymous_fallback_when_email_is_missing(self):
+        snapshot = GitHubRepositoryService(
+            AnonymousGitHubClient(email="")
+        ).fetch("owner", "synthetic")
+
+        self.assertEqual(len(snapshot.contributors), 1)
+        self.assertIsNone(snapshot.contributors[0].github_username)
+        self.assertEqual(snapshot.contributors[0].display_name, "Student 1")
+        self.assertEqual(snapshot.contributors[0].email, "")
 
 
 class RepositorySyncServiceTests(TestCase):
@@ -220,7 +290,12 @@ class RepositorySyncServiceTests(TestCase):
         self.assertEqual(Commit.objects.count(), 1)
 
     def test_commit_without_identifiable_contributor_is_saved(self):
-        snapshot = self.snapshot(contributor_username=None, include_contributor=False)
+        snapshot = self.snapshot(
+            contributor_username=None,
+            include_contributor=False,
+            author_name="",
+            author_email="",
+        )
 
         result = self.service.persist(self.project, snapshot)
 
@@ -228,7 +303,85 @@ class RepositorySyncServiceTests(TestCase):
         self.assertEqual(Contributor.objects.count(), 0)
         self.assertIsNone(Commit.objects.get().contributor)
 
-    def snapshot(self, *, contributor_username="alice", include_contributor=True):
+    def test_anonymous_contributor_is_idempotent_and_linked_by_email(self):
+        snapshot = self.anonymous_snapshot()
+
+        first = self.service.persist(self.project, snapshot)
+        second = self.service.persist(self.project, snapshot)
+
+        self.assertEqual(first.contributors_created, 1)
+        self.assertEqual(second.contributors_created, 0)
+        self.assertEqual(second.contributors_updated, 1)
+        self.assertEqual(Contributor.objects.count(), 1)
+        contributor = Contributor.objects.get()
+        self.assertIsNone(contributor.github_username)
+        self.assertEqual(contributor.email, "student1@example.test")
+        self.assertEqual(Commit.objects.get().contributor, contributor)
+
+    def test_github_and_anonymous_contributors_coexist(self):
+        recorded_at = datetime(2026, 1, 2, 10, 0, tzinfo=timezone.utc)
+        snapshot = self.snapshot()
+        snapshot = GitHubRepositorySnapshot(
+            repository=snapshot.repository,
+            contributors=(
+                *snapshot.contributors,
+                GitHubContributorData(
+                    github_username=None,
+                    display_name="Student 1",
+                    email="student1@example.test",
+                    avatar_url="",
+                ),
+            ),
+            commits=(
+                *snapshot.commits,
+                GitHubCommitData(
+                    sha="anonymous123",
+                    message="Synthetic commit",
+                    author_name="Student 1",
+                    author_email="student1@example.test",
+                    committed_at=recorded_at,
+                    additions=4,
+                    deletions=1,
+                    files_changed=1,
+                    contributor_username=None,
+                ),
+            ),
+        )
+
+        self.service.persist(self.project, snapshot)
+
+        self.assertEqual(Contributor.objects.count(), 2)
+        github_contributor = Contributor.objects.get(github_username="alice")
+        anonymous_contributor = Contributor.objects.get(github_username__isnull=True)
+        self.assertEqual(
+            Commit.objects.get(sha="abc123").contributor,
+            github_contributor,
+        )
+        self.assertEqual(
+            Commit.objects.get(sha="anonymous123").contributor,
+            anonymous_contributor,
+        )
+
+    def test_anonymous_contributor_without_email_is_linked_by_name(self):
+        snapshot = self.anonymous_snapshot(email="")
+
+        self.service.persist(self.project, snapshot)
+        self.service.persist(self.project, snapshot)
+
+        self.assertEqual(Contributor.objects.count(), 1)
+        contributor = Contributor.objects.get()
+        self.assertEqual(contributor.display_name, "Student 1")
+        self.assertEqual(contributor.email, "")
+        self.assertEqual(Commit.objects.get().contributor, contributor)
+
+    def snapshot(
+        self,
+        *,
+        contributor_username="alice",
+        include_contributor=True,
+        author_name="Alice Example",
+        author_email="alice@example.com",
+    ):
         recorded_at = datetime(2026, 1, 2, 10, 0, tzinfo=timezone.utc)
         contributors = ()
         if include_contributor:
@@ -256,8 +409,8 @@ class RepositorySyncServiceTests(TestCase):
                 GitHubCommitData(
                     sha="abc123",
                     message="Initial commit",
-                    author_name="Alice Example",
-                    author_email="alice@example.com",
+                    author_name=author_name,
+                    author_email=author_email,
                     committed_at=recorded_at,
                     additions=10,
                     deletions=2,
@@ -265,4 +418,24 @@ class RepositorySyncServiceTests(TestCase):
                     contributor_username=contributor_username,
                 ),
             ),
+        )
+
+    def anonymous_snapshot(self, *, email="student1@example.test"):
+        snapshot = self.snapshot(
+            contributor_username=None,
+            include_contributor=False,
+            author_name="Student 1",
+            author_email=email,
+        )
+        return GitHubRepositorySnapshot(
+            repository=snapshot.repository,
+            contributors=(
+                GitHubContributorData(
+                    github_username=None,
+                    display_name="Student 1",
+                    email=email,
+                    avatar_url="",
+                ),
+            ),
+            commits=snapshot.commits,
         )

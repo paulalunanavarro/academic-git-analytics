@@ -1,3 +1,4 @@
+import base64
 import os
 import subprocess
 
@@ -39,6 +40,27 @@ class GitManager:
             "GIT_COMMITTER_DATE": git_date,
         }
         self._run("commit", "--no-gpg-sign", "--message", message, env=environment)
+
+    def add_remote(self, name, url):
+        self._run("remote", "add", name, url)
+
+    def get_remote_url(self, name):
+        return self._run("remote", "get-url", name)
+
+    def push(self, remote, branch, token):
+        if not token:
+            raise GitCommandError("A GitHub token is required to push.")
+
+        credentials = base64.b64encode(
+            f"x-access-token:{token}".encode("utf-8")
+        ).decode("ascii")
+        environment = {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "http.extraHeader",
+            "GIT_CONFIG_VALUE_0": f"Authorization: Basic {credentials}",
+            "GIT_TERMINAL_PROMPT": "0",
+        }
+        self._run("push", "--set-upstream", remote, branch, env=environment)
 
     def _run(self, *arguments, env=None):
         command_environment = os.environ.copy()

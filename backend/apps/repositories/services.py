@@ -80,15 +80,32 @@ class RepositorySyncService:
         return repository, created
 
     def _upsert_contributors(self, repository, contributors):
-        by_username = {}
+        by_identity = {}
         created_count = 0
         updated_count = 0
 
         for data in contributors:
-            contributor = Contributor.objects.filter(
-                repository=repository,
-                github_username__iexact=data.github_username,
-            ).first()
+            identity = self._contributor_key(data)
+            if identity is None:
+                continue
+
+            identity_type, identity_value = identity
+            lookup = {"repository": repository}
+            if identity_type == "username":
+                lookup["github_username__iexact"] = identity_value
+            elif identity_type == "email":
+                lookup.update(
+                    github_username__isnull=True,
+                    email__iexact=identity_value,
+                )
+            else:
+                lookup.update(
+                    github_username__isnull=True,
+                    email="",
+                    display_name__iexact=identity_value,
+                )
+
+            contributor = Contributor.objects.filter(**lookup).first()
             if contributor is None:
                 contributor = Contributor(
                     repository=repository,
@@ -103,9 +120,9 @@ class RepositorySyncService:
             contributor.email = data.email
             contributor.avatar_url = data.avatar_url
             contributor.save()
-            by_username[data.github_username.casefold()] = contributor
+            by_identity[identity] = contributor
 
-        return by_username, created_count, updated_count
+        return by_identity, created_count, updated_count
 
     def _upsert_commits(self, repository, contributors, commits):
         created_count = 0
@@ -113,8 +130,9 @@ class RepositorySyncService:
 
         for data in commits:
             contributor = None
-            if data.contributor_username:
-                contributor = contributors.get(data.contributor_username.casefold())
+            identity = self._commit_contributor_key(data)
+            if identity:
+                contributor = contributors.get(identity)
 
             _, created = Commit.objects.update_or_create(
                 repository=repository,
@@ -136,3 +154,21 @@ class RepositorySyncService:
                 existing_count += 1
 
         return created_count, existing_count
+
+    def _contributor_key(self, contributor):
+        if contributor.github_username:
+            return ("username", contributor.github_username.casefold())
+        if contributor.email:
+            return ("email", contributor.email.casefold())
+        if contributor.display_name:
+            return ("name", contributor.display_name.casefold())
+        return None
+
+    def _commit_contributor_key(self, commit):
+        if commit.contributor_username:
+            return ("username", commit.contributor_username.casefold())
+        if commit.author_email:
+            return ("email", commit.author_email.casefold())
+        if commit.author_name:
+            return ("name", commit.author_name.casefold())
+        return None

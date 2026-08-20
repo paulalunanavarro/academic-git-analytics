@@ -48,7 +48,8 @@ class GitHubClient:
 
     def iter_contributors(self, owner, repository):
         yield from self._paginate(
-            f"{self._repository_path(owner, repository)}/contributors"
+            f"{self._repository_path(owner, repository)}/contributors",
+            params={"anon": "1"},
         )
 
     def get_user(self, username):
@@ -88,9 +89,9 @@ class GitHubClient:
     def _repository_path(self, owner, repository):
         return f"/repos/{quote(owner, safe='')}/{quote(repository, safe='')}"
 
-    def _paginate(self, path):
+    def _paginate(self, path, params=None):
         url = self._url(path)
-        params = {"per_page": 100}
+        params = {"per_page": 100, **(params or {})}
 
         while url:
             response = self._request(url, params=params)

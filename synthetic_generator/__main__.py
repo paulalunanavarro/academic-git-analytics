@@ -1,7 +1,18 @@
 import argparse
 from datetime import date
+from pathlib import Path
+
+from dotenv import load_dotenv
 
 from .generator import GenerationConfig, GenerationError, SyntheticRepositoryGenerator
+from .github_publisher import (
+    GitHubPublisher,
+    PublicationConfig,
+    PublicationError,
+)
+
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 def parse_date(value):
@@ -30,12 +41,25 @@ def build_parser():
     generate_parser.add_argument("--days", required=True, type=int)
     generate_parser.add_argument("--start-date", required=True, type=parse_date)
     generate_parser.add_argument("--seed", type=int)
+    generate_parser.add_argument(
+        "--publish",
+        action="store_true",
+        help="create a private repository in GITHUB_ORG and push the history",
+    )
     return parser
 
 
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    publication_config = None
+    if args.publish:
+        load_dotenv(PROJECT_ROOT / ".env")
+        try:
+            publication_config = PublicationConfig.from_environment()
+        except PublicationError as exc:
+            parser.error(str(exc))
 
     config = GenerationConfig(
         name=args.name,
@@ -51,6 +75,23 @@ def main(argv=None):
     except GenerationError as exc:
         parser.error(str(exc))
 
+    print_generation_summary(result)
+
+    if publication_config:
+        try:
+            remote_repository = GitHubPublisher(publication_config).publish(
+                result.path,
+                result.name,
+            )
+        except PublicationError as exc:
+            parser.error(str(exc))
+
+        print("\nRepositorio remoto creado:")
+        print(remote_repository.html_url)
+        print("\nHistorial Git publicado correctamente.")
+
+
+def print_generation_summary(result):
     print("Repositorio sintético generado correctamente.\n")
     print(f"Nombre: {result.name}")
     print(f"Escenario: {result.scenario}")

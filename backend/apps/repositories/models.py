@@ -38,7 +38,7 @@ class Contributor(models.Model):
         on_delete=models.CASCADE,
         related_name="contributors",
     )
-    github_username = models.CharField(max_length=255)
+    github_username = models.CharField(max_length=255, null=True, blank=True)
     display_name = models.CharField(max_length=255, blank=True)
     email = models.EmailField(blank=True)
     avatar_url = models.URLField(max_length=500, blank=True)
@@ -48,13 +48,37 @@ class Contributor(models.Model):
             models.UniqueConstraint(
                 Lower("github_username"),
                 "repository",
+                condition=models.Q(github_username__isnull=False),
                 name="unique_contributor_username_repository",
+            ),
+            models.UniqueConstraint(
+                Lower("email"),
+                "repository",
+                condition=(
+                    models.Q(github_username__isnull=True)
+                    & ~models.Q(email="")
+                ),
+                name="unique_anonymous_email_repository",
+            ),
+            models.UniqueConstraint(
+                Lower("display_name"),
+                "repository",
+                condition=(
+                    models.Q(github_username__isnull=True, email="")
+                    & ~models.Q(display_name="")
+                ),
+                name="unique_anonymous_name_repository",
             ),
         ]
         ordering = ["github_username"]
 
     def __str__(self):
-        return self.github_username
+        return (
+            self.github_username
+            or self.display_name
+            or self.email
+            or f"Contributor {self.pk}"
+        )
 
 
 class Commit(models.Model):
