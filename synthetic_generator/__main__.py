@@ -10,6 +10,7 @@ from .github_publisher import (
     PublicationConfig,
     PublicationError,
 )
+from .templates import available_templates
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -35,6 +36,11 @@ def build_parser():
         help="generate a synthetic repository",
     )
     generate_parser.add_argument("--name", required=True)
+    generate_parser.add_argument(
+        "--template",
+        choices=available_templates(),
+        default="generic_python",
+    )
     generate_parser.add_argument("--scenario", required=True, choices=("balanced",))
     generate_parser.add_argument("--contributors", required=True, type=int)
     generate_parser.add_argument("--commits", required=True, type=int)
@@ -63,6 +69,7 @@ def main(argv=None):
 
     config = GenerationConfig(
         name=args.name,
+        template=args.template,
         scenario=args.scenario,
         contributor_count=args.contributors,
         commit_count=args.commits,
@@ -94,6 +101,7 @@ def main(argv=None):
 def print_generation_summary(result):
     print("Repositorio sintético generado correctamente.\n")
     print(f"Nombre: {result.name}")
+    print(f"Template: {result.template}")
     print(f"Escenario: {result.scenario}")
     print(f"Contributors: {result.contributor_count}")
     print(f"Commits: {result.commit_count}")

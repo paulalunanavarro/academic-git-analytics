@@ -193,6 +193,7 @@ class GeneratorCommandTests(unittest.TestCase):
     def test_without_publish_only_generates_locally(self):
         result = SimpleNamespace(
             name="local-only",
+            template="generic_python",
             scenario="balanced",
             contributor_count=2,
             commit_count=3,
@@ -231,6 +232,66 @@ class GeneratorCommandTests(unittest.TestCase):
         load_environment.assert_not_called()
         self.assertIn("Repositorio sintético generado correctamente.", output.getvalue())
         self.assertNotIn("Repositorio remoto creado", output.getvalue())
+
+    def test_publish_remains_compatible_with_explicit_template(self):
+        result = SimpleNamespace(
+            name="aii-published",
+            template="aii_django_retrieval",
+            scenario="balanced",
+            contributor_count=4,
+            commit_count=20,
+            duration_days=14,
+            path=Path("synthetic_generator/output/aii-published"),
+        )
+        remote = RemoteRepository(
+            organization="example-org",
+            name="aii-published",
+            html_url="https://github.com/example-org/aii-published",
+            clone_url="https://github.com/example-org/aii-published.git",
+            private=True,
+        )
+        arguments = [
+            "generate",
+            "--name",
+            "aii-published",
+            "--template",
+            "aii_django_retrieval",
+            "--scenario",
+            "balanced",
+            "--contributors",
+            "4",
+            "--commits",
+            "20",
+            "--days",
+            "14",
+            "--start-date",
+            "2026-03-01",
+            "--publish",
+        ]
+        publication_config = PublicationConfig("example-org", "generator-token")
+
+        with (
+            patch(
+                "synthetic_generator.__main__.SyntheticRepositoryGenerator"
+            ) as generator_class,
+            patch("synthetic_generator.__main__.GitHubPublisher") as publisher_class,
+            patch(
+                "synthetic_generator.__main__.PublicationConfig.from_environment",
+                return_value=publication_config,
+            ),
+            patch("synthetic_generator.__main__.load_dotenv"),
+            patch("sys.stdout", new_callable=StringIO),
+        ):
+            generator_class.return_value.generate.return_value = result
+            publisher_class.return_value.publish.return_value = remote
+            main(arguments)
+
+        generated_config = generator_class.return_value.generate.call_args.args[0]
+        self.assertEqual(generated_config.template, "aii_django_retrieval")
+        publisher_class.return_value.publish.assert_called_once_with(
+            result.path,
+            result.name,
+        )
 
 
 if __name__ == "__main__":

@@ -36,6 +36,7 @@ class GenerationConfigTests(unittest.TestCase):
             replace(self.valid_config, name=""),
             replace(self.valid_config, name="../outside"),
             replace(self.valid_config, scenario="unknown"),
+            replace(self.valid_config, template="unknown"),
             replace(self.valid_config, contributor_count=0),
             replace(self.valid_config, commit_count=0),
             replace(self.valid_config, duration_days=0),
@@ -45,6 +46,10 @@ class GenerationConfigTests(unittest.TestCase):
             with self.subTest(config=config):
                 with self.assertRaises(GenerationError):
                     config.validate()
+
+    def test_unknown_template_has_specific_error(self):
+        with self.assertRaisesRegex(GenerationError, "Unknown template"):
+            replace(self.valid_config, template="missing_template").validate()
 
     def test_balanced_plan_is_reproducible_and_even(self):
         contributors = build_contributors(4)
@@ -85,6 +90,7 @@ class SyntheticRepositoryGeneratorTests(unittest.TestCase):
             self.assertTrue(manifest_path.is_file())
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             self.assertTrue(manifest["synthetic"])
+            self.assertEqual(manifest["template"], "generic_python")
             self.assertEqual(manifest["scenario"], "balanced")
             self.assertEqual(manifest["requested_commits"], 20)
             self.assertEqual(
@@ -134,13 +140,119 @@ class SyntheticRepositoryGeneratorTests(unittest.TestCase):
             )
             self.assertTrue(all(first < second for first, second in zip(timestamps, timestamps[1:])))
 
-    def _config(self, output_root, *, name="generated", commit_count=20):
+    def test_generates_incremental_aii_django_retrieval_project(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_root = Path(temporary_directory)
+            config = self._config(
+                output_root,
+                name="aii-balanced",
+                commit_count=40,
+                template="aii_django_retrieval",
+                duration_days=30,
+            )
+
+            result = SyntheticRepositoryGenerator().generate(config)
+
+            expected_paths = {
+                "manage.py",
+                "requirements.txt",
+                "synthetic_project/settings.py",
+                "synthetic_project/urls.py",
+                "catalog/models.py",
+                "catalog/views.py",
+                "catalog/urls.py",
+                "catalog/search_index.py",
+                "catalog/recommendations.py",
+                "catalog/tests.py",
+                "catalog/migrations/0001_initial.py",
+                "catalog/templates/catalog/base.html",
+                "catalog/templates/catalog/index.html",
+                "catalog/templates/catalog/list.html",
+                "catalog/templates/catalog/detail.html",
+                "scraping/scraper.py",
+                "scraping/importer.py",
+                "synthetic_manifest.json",
+            }
+            tracked_paths = set(self._git(result.path, "ls-files").splitlines())
+            self.assertTrue(expected_paths.issubset(tracked_paths))
+            self.assertEqual(result.template, "aii_django_retrieval")
+            self.assertEqual(self._git(result.path, "rev-list", "--count", "HEAD"), "40")
+
+            manifest = json.loads(
+                (result.path / "synthetic_manifest.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(manifest["template"], "aii_django_retrieval")
+            self.assertEqual(manifest["project"]["type"], "django_web_application")
+            self.assertEqual(manifest["project"]["domain"], "cultural_events")
+            self.assertIn("recommendations", manifest["project"]["features"])
+
+            distribution = Counter(
+                self._git(result.path, "log", "--format=%an").splitlines()
+            )
+            self.assertEqual(
+                distribution,
+                {
+                    "Student 1": 10,
+                    "Student 2": 10,
+                    "Student 3": 10,
+                    "Student 4": 10,
+                },
+            )
+
+            commit_hashes = self._git(
+                result.path, "rev-list", "--reverse", "HEAD"
+            ).splitlines()
+            for commit_hash in commit_hashes:
+                with self.subTest(commit=commit_hash):
+                    changed_files = self._git(
+                        result.path,
+                        "diff-tree",
+                        "--root",
+                        "--no-commit-id",
+                        "--name-only",
+                        "-r",
+                        commit_hash,
+                    )
+                    self.assertTrue(changed_files)
+
+            first_commit = commit_hashes[0]
+            first_paths = set(
+                self._git(
+                    result.path,
+                    "ls-tree",
+                    "-r",
+                    "--name-only",
+                    first_commit,
+                ).splitlines()
+            )
+            self.assertIn("manage.py", first_paths)
+            self.assertNotIn("catalog/models.py", first_paths)
+
+            completed = subprocess.run(
+                ["python", "manage.py", "test", "-v", "0"],
+                cwd=result.path,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+
+    def _config(
+        self,
+        output_root,
+        *,
+        name="generated",
+        commit_count=20,
+        template="generic_python",
+        duration_days=14,
+    ):
         return GenerationConfig(
             name=name,
+            template=template,
             scenario="balanced",
             contributor_count=4,
             commit_count=commit_count,
-            duration_days=14,
+            duration_days=duration_days,
             start_date=date(2026, 3, 1),
             seed=42,
             output_root=output_root,
