@@ -13,7 +13,11 @@ from synthetic_generator.generator import (
     GenerationError,
     SyntheticRepositoryGenerator,
 )
-from synthetic_generator.scenarios import build_contributors, plan_balanced
+from synthetic_generator.scenarios import (
+    available_scenarios,
+    build_contributors,
+    plan_balanced,
+)
 
 
 GIT_AVAILABLE = shutil.which("git") is not None
@@ -69,6 +73,36 @@ class GenerationConfigTests(unittest.TestCase):
 
 @unittest.skipUnless(GIT_AVAILABLE, "Git executable is required")
 class SyntheticRepositoryGeneratorTests(unittest.TestCase):
+    def test_every_scenario_generates_with_the_generic_template(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_root = Path(temporary_directory)
+            for scenario in available_scenarios():
+                with self.subTest(scenario=scenario):
+                    config = self._config(
+                        output_root,
+                        name=f"generic-{scenario}",
+                        commit_count=3,
+                        duration_days=5,
+                        scenario=scenario,
+                    )
+
+                    result = SyntheticRepositoryGenerator().generate(config)
+
+                    self.assertEqual(
+                        self._git(result.path, "rev-list", "--count", "HEAD"),
+                        "3",
+                    )
+                    manifest = json.loads(
+                        (result.path / "synthetic_manifest.json").read_text(
+                            encoding="utf-8"
+                        )
+                    )
+                    self.assertEqual(manifest["scenario"], scenario)
+                    self.assertEqual(
+                        manifest["scenario_ground_truth"]["behavior"],
+                        scenario,
+                    )
+
     def test_existing_destination_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             output_root = Path(temporary_directory)
@@ -100,6 +134,19 @@ class SyntheticRepositoryGeneratorTests(unittest.TestCase):
                     "Student 2": 5,
                     "Student 3": 5,
                     "Student 4": 5,
+                },
+            )
+            self.assertEqual(
+                manifest["scenario_ground_truth"]["behavior"],
+                "balanced",
+            )
+            self.assertEqual(
+                manifest["scenario_ground_truth"]["actual_distribution"],
+                {
+                    "Student 1": 0.25,
+                    "Student 2": 0.25,
+                    "Student 3": 0.25,
+                    "Student 4": 0.25,
                 },
             )
 
@@ -245,11 +292,12 @@ class SyntheticRepositoryGeneratorTests(unittest.TestCase):
         commit_count=20,
         template="generic_python",
         duration_days=14,
+        scenario="balanced",
     ):
         return GenerationConfig(
             name=name,
             template=template,
-            scenario="balanced",
+            scenario=scenario,
             contributor_count=4,
             commit_count=commit_count,
             duration_days=duration_days,

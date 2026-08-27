@@ -10,6 +10,7 @@ from .github_publisher import (
     PublicationConfig,
     PublicationError,
 )
+from .scenarios import available_scenarios
 from .templates import available_templates
 
 
@@ -41,7 +42,11 @@ def build_parser():
         choices=available_templates(),
         default="generic_python",
     )
-    generate_parser.add_argument("--scenario", required=True, choices=("balanced",))
+    generate_parser.add_argument(
+        "--scenario",
+        required=True,
+        choices=available_scenarios(),
+    )
     generate_parser.add_argument("--contributors", required=True, type=int)
     generate_parser.add_argument("--commits", required=True, type=int)
     generate_parser.add_argument("--days", required=True, type=int)

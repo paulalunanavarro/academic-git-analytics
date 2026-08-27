@@ -237,7 +237,7 @@ class GeneratorCommandTests(unittest.TestCase):
         result = SimpleNamespace(
             name="aii-published",
             template="aii_django_retrieval",
-            scenario="balanced",
+            scenario="last_minute",
             contributor_count=4,
             commit_count=20,
             duration_days=14,
@@ -257,7 +257,7 @@ class GeneratorCommandTests(unittest.TestCase):
             "--template",
             "aii_django_retrieval",
             "--scenario",
-            "balanced",
+            "last_minute",
             "--contributors",
             "4",
             "--commits",
@@ -288,6 +288,7 @@ class GeneratorCommandTests(unittest.TestCase):
 
         generated_config = generator_class.return_value.generate.call_args.args[0]
         self.assertEqual(generated_config.template, "aii_django_retrieval")
+        self.assertEqual(generated_config.scenario, "last_minute")
         publisher_class.return_value.publish.assert_called_once_with(
             result.path,
             result.name,

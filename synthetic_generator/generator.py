@@ -8,7 +8,7 @@ import shutil
 import tempfile
 
 from .git_manager import GitCommandError, GitManager
-from .scenarios import build_contributors, plan_balanced
+from .scenarios import available_scenarios, build_contributors, get_scenario
 from .templates import available_templates, get_template
 
 
@@ -41,8 +41,11 @@ class GenerationConfig:
                 "Repository name may only contain letters, numbers, dots, "
                 "underscores, and hyphens."
             )
-        if self.scenario != "balanced":
-            raise GenerationError(f"Unknown scenario: {self.scenario}")
+        if self.scenario not in available_scenarios():
+            allowed = ", ".join(available_scenarios())
+            raise GenerationError(
+                f"Unknown scenario: {self.scenario}. Available scenarios: {allowed}"
+            )
         if self.template not in available_templates():
             raise GenerationError(f"Unknown template: {self.template}")
         self._validate_positive_integer(self.contributor_count, "contributors")
@@ -72,19 +75,21 @@ class SyntheticRepositoryGenerator:
     def generate(self, config):
         config.validate()
         project_template = get_template(config.template)
+        scenario_planner = get_scenario(config.scenario)
         output_root = Path(config.output_root).resolve()
         destination = output_root / config.name
         if destination.exists():
             raise GenerationError(f"Destination already exists: {destination}")
 
         contributors = build_contributors(config.contributor_count)
-        plan = plan_balanced(
+        scenario_plan = scenario_planner(
             contributors=contributors,
             commit_count=config.commit_count,
             duration_days=config.duration_days,
             start_date=config.start_date,
             seed=config.seed,
         )
+        plan = scenario_plan.commits
         distribution = Counter(item.contributor.name for item in plan)
 
         output_root.mkdir(parents=True, exist_ok=True)
@@ -101,6 +106,7 @@ class SyntheticRepositoryGenerator:
                     contributors,
                     distribution,
                     project_template,
+                    scenario_plan.ground_truth,
                 )
 
                 git = GitManager(repository_path)
@@ -141,6 +147,7 @@ class SyntheticRepositoryGenerator:
         contributors,
         distribution,
         project_template,
+        scenario_ground_truth,
     ):
         manifest = {
             "synthetic": True,
@@ -159,6 +166,7 @@ class SyntheticRepositoryGenerator:
                 contributor.name: distribution.get(contributor.name, 0)
                 for contributor in contributors
             },
+            "scenario_ground_truth": scenario_ground_truth,
             "project": project_template.metadata.as_manifest(),
         }
         manifest_path = repository_path / "synthetic_manifest.json"
