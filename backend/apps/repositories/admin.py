@@ -20,11 +20,18 @@ class RepositoryAdmin(admin.ModelAdmin):
 
 @admin.register(Contributor)
 class ContributorAdmin(admin.ModelAdmin):
-    list_display = ("github_username", "display_name", "repository")
+    list_display = (
+        "repository",
+        "display_name",
+        "github_username",
+        "email",
+        "synthetic_student_id",
+    )
     search_fields = (
         "github_username",
         "display_name",
         "email",
+        "synthetic_student_id",
         "repository__name",
         "repository__owner",
     )

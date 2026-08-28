@@ -2,13 +2,16 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
+import hashlib
 import math
+import re
 
 
 @dataclass(frozen=True)
 class Contributor:
     name: str
     email: str
+    synthetic_student_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -29,14 +32,34 @@ class ScenarioPlan(Sequence):
         return len(self.commits)
 
 
-def build_contributors(count):
+def build_contributors(count, repository_name="synthetic"):
+    repository_identity = repository_name.casefold()
+    repository_email_slug = normalize_repository_identity_slug(repository_name)
     return tuple(
         Contributor(
             name=f"Student {index}",
-            email=f"student{index}@example.test",
+            email=f"student{index}.{repository_email_slug}@example.test",
+            synthetic_student_id=f"SYN-{repository_identity}-{index:02d}",
         )
         for index in range(1, count + 1)
     )
+
+
+def normalize_repository_identity_slug(repository_name):
+    normalized_name = repository_name.casefold()
+    if not normalized_name:
+        raise ValueError(
+            "Repository name must contain at least one ASCII letter or number."
+        )
+    if (
+        len(normalized_name) <= 40
+        and re.fullmatch(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*", normalized_name)
+    ):
+        return normalized_name
+
+    readable_prefix = re.sub(r"[^a-z0-9_-]+", "-", normalized_name).strip("-")
+    digest = hashlib.sha256(normalized_name.encode("utf-8")).hexdigest()[:10]
+    return f"{readable_prefix[:29].rstrip('-')}-{digest}"
 
 
 def apportion_assignments(contributors, commit_count, weights, random_generator):

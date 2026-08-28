@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import json
 
@@ -30,6 +31,7 @@ class GitHubContributorData:
     display_name: str
     email: str
     avatar_url: str
+    synthetic_student_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -59,6 +61,19 @@ class RepositoryAcademicContext:
     expected_contributors: int
 
 
+@dataclass(frozen=True)
+class SyntheticContributorIdentity:
+    synthetic_student_id: str | None
+    name: str
+    email: str
+
+
+@dataclass(frozen=True)
+class SyntheticRepositoryManifest:
+    academic_context: RepositoryAcademicContext
+    identities: tuple[SyntheticContributorIdentity, ...]
+
+
 class GitHubRepositoryService:
     def __init__(self, client):
         self.client = client
@@ -68,7 +83,7 @@ class GitHubRepositoryService:
             self.client.get_repository(owner, repository)
         )
 
-    def fetch_synthetic_academic_context(
+    def fetch_synthetic_manifest(
         self,
         owner,
         repository,
@@ -123,13 +138,36 @@ class GitHubRepositoryService:
                 "Synthetic manifest academic_context has an invalid "
                 "expected_contributors."
             )
-        return RepositoryAcademicContext(
-            work_type=work_type,
-            collaboration_mode=collaboration_mode,
-            expected_contributors=expected_contributors,
+        academic_context = RepositoryAcademicContext(
+            work_type,
+            collaboration_mode,
+            expected_contributors,
+        )
+        return SyntheticRepositoryManifest(
+            academic_context=academic_context,
+            identities=self._load_synthetic_identities(manifest),
         )
 
-    def fetch(self, owner, repository, repository_data=None):
+    def fetch_synthetic_academic_context(
+        self,
+        owner,
+        repository,
+        ref=None,
+    ):
+        manifest = self.fetch_synthetic_manifest(
+            owner,
+            repository,
+            ref=ref,
+        )
+        return manifest.academic_context if manifest else None
+
+    def fetch(
+        self,
+        owner,
+        repository,
+        repository_data=None,
+        synthetic_identities=(),
+    ):
         repository_data = repository_data or self.fetch_repository(owner, repository)
         contributors = {}
 
@@ -162,11 +200,108 @@ class GitHubRepositoryService:
                 if contributor:
                     contributors[identity] = contributor
 
+        contributors = self._apply_synthetic_identities(
+            tuple(contributors.values()),
+            synthetic_identities,
+        )
         return GitHubRepositorySnapshot(
             repository=repository_data,
-            contributors=tuple(contributors.values()),
+            contributors=contributors,
             commits=tuple(commits),
         )
+
+    def _load_synthetic_identities(self, manifest):
+        payload = manifest.get("identities", [])
+        if not isinstance(payload, list):
+            raise SyntheticManifestError(
+                "Synthetic manifest identities must be a list."
+            )
+
+        identities = []
+        seen_student_ids = set()
+        for position, item in enumerate(payload):
+            if not isinstance(item, dict):
+                raise SyntheticManifestError(
+                    f"Synthetic manifest identity {position} must be an object."
+                )
+            name = item.get("name", "")
+            email = item.get("email", "")
+            synthetic_student_id = item.get("synthetic_student_id")
+            if not isinstance(name, str) or not isinstance(email, str):
+                raise SyntheticManifestError(
+                    f"Synthetic manifest identity {position} has an invalid "
+                    "name or email."
+                )
+            if synthetic_student_id is not None and (
+                not isinstance(synthetic_student_id, str)
+                or not synthetic_student_id.strip()
+            ):
+                raise SyntheticManifestError(
+                    f"Synthetic manifest identity {position} has an invalid "
+                    "synthetic_student_id."
+                )
+            if synthetic_student_id is not None:
+                normalized_id = synthetic_student_id.casefold()
+                if normalized_id in seen_student_ids:
+                    raise SyntheticManifestError(
+                        "Synthetic manifest contains duplicate "
+                        "synthetic_student_id values."
+                    )
+                seen_student_ids.add(normalized_id)
+            identities.append(
+                SyntheticContributorIdentity(
+                    synthetic_student_id=synthetic_student_id,
+                    name=name,
+                    email=email,
+                )
+            )
+        return tuple(identities)
+
+    def _apply_synthetic_identities(self, contributors, identities):
+        if not identities:
+            return contributors
+
+        contributor_name_counts = Counter(
+            contributor.display_name.casefold()
+            for contributor in contributors
+            if contributor.display_name
+        )
+        resolved = []
+        for contributor in contributors:
+            identity = None
+            email_matches = []
+            if contributor.email:
+                normalized_email = contributor.email.casefold()
+                email_matches = [
+                    candidate
+                    for candidate in identities
+                    if candidate.email
+                    and candidate.email.casefold() == normalized_email
+                ]
+            if len(email_matches) == 1:
+                identity = email_matches[0]
+            elif not email_matches and contributor.display_name:
+                normalized_name = contributor.display_name.casefold()
+                name_matches = [
+                    candidate
+                    for candidate in identities
+                    if candidate.name
+                    and candidate.name.casefold() == normalized_name
+                ]
+                if (
+                    len(name_matches) == 1
+                    and contributor_name_counts[normalized_name] == 1
+                ):
+                    identity = name_matches[0]
+
+            if identity and identity.synthetic_student_id is not None:
+                contributor = replace(
+                    contributor,
+                    synthetic_student_id=identity.synthetic_student_id,
+                )
+            resolved.append(contributor)
+        return tuple(resolved)
+
     def _load_contributor(self, payload):
         if not isinstance(payload, dict):
             raise GitHubInvalidResponseError(

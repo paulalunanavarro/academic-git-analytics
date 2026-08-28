@@ -240,7 +240,7 @@ class GenerationConfigTests(unittest.TestCase):
                     config.validate()
 
     def test_balanced_plan_is_reproducible_and_even(self):
-        contributors = build_contributors(4)
+        contributors = build_contributors(4, "synthetic-plan")
 
         first = plan_balanced(
             contributors, 22, 14, date(2026, 3, 1), seed=42
@@ -253,6 +253,31 @@ class GenerationConfigTests(unittest.TestCase):
         distribution = Counter(item.contributor.name for item in first)
         self.assertLessEqual(max(distribution.values()) - min(distribution.values()), 1)
         self.assertGreater(first[-1].committed_at, first[0].committed_at)
+
+    def test_synthetic_identities_are_repository_scoped_and_deterministic(self):
+        first = build_contributors(2, "AII_Balanced-01")
+        repeated = build_contributors(2, "AII_Balanced-01")
+        other_repository = build_contributors(2, "aii-irregular-01")
+
+        self.assertEqual(first, repeated)
+        self.assertEqual([item.name for item in first], ["Student 1", "Student 2"])
+        self.assertEqual(
+            [item.synthetic_student_id for item in first],
+            ["SYN-aii_balanced-01-01", "SYN-aii_balanced-01-02"],
+        )
+        self.assertEqual(
+            [item.email for item in first],
+            [
+                "student1.aii_balanced-01@example.test",
+                "student2.aii_balanced-01@example.test",
+            ],
+        )
+        self.assertTrue(all(item.email.endswith("@example.test") for item in first))
+        self.assertTrue(
+            set(item.synthetic_student_id for item in first).isdisjoint(
+                item.synthetic_student_id for item in other_repository
+            )
+        )
 
 
 @unittest.skipUnless(GIT_AVAILABLE, "Git executable is required")
@@ -403,6 +428,7 @@ class SyntheticRepositoryGeneratorTests(unittest.TestCase):
             output_root = Path(temporary_directory)
             for scenario in supported_scenarios:
                 with self.subTest(scenario=scenario):
+                    identity_slug = f"individual-{scenario}"
                     config = self._config(
                         output_root,
                         name=f"individual-{scenario}",
@@ -421,7 +447,7 @@ class SyntheticRepositoryGeneratorTests(unittest.TestCase):
                     )
                     self.assertEqual(
                         authors,
-                        {"Student 1|student1@example.test"},
+                        {f"Student 1|student1.{identity_slug}@example.test"},
                     )
                     manifest = json.loads(
                         (result.path / "synthetic_manifest.json").read_text(
@@ -429,6 +455,14 @@ class SyntheticRepositoryGeneratorTests(unittest.TestCase):
                         )
                     )
                     self.assertEqual(len(manifest["identities"]), 1)
+                    self.assertEqual(
+                        manifest["identities"][0],
+                        {
+                            "synthetic_student_id": f"SYN-{identity_slug}-01",
+                            "name": "Student 1",
+                            "email": f"student1.{identity_slug}@example.test",
+                        },
+                    )
                     self.assertEqual(
                         manifest["academic_context"],
                         {
@@ -463,6 +497,16 @@ class SyntheticRepositoryGeneratorTests(unittest.TestCase):
                     "expected_contributors": 4,
                     "actual_contributors": 1,
                 },
+            )
+            self.assertEqual(
+                manifest["identities"],
+                [
+                    {
+                        "synthetic_student_id": "SYN-group-one-active-01",
+                        "name": "Student 1",
+                        "email": "student1.group-one-active@example.test",
+                    }
+                ],
             )
             self.assertEqual(
                 result.expected_commit_distribution,
@@ -546,6 +590,17 @@ class SyntheticRepositoryGeneratorTests(unittest.TestCase):
                 },
             )
             self.assertEqual(
+                manifest["identities"],
+                [
+                    {
+                        "synthetic_student_id": f"SYN-generated-{index:02d}",
+                        "name": f"Student {index}",
+                        "email": f"student{index}.generated@example.test",
+                    }
+                    for index in range(1, 5)
+                ],
+            )
+            self.assertEqual(
                 manifest["scenario_ground_truth"]["behavior"],
                 "balanced",
             )
@@ -576,10 +631,10 @@ class SyntheticRepositoryGeneratorTests(unittest.TestCase):
             self.assertEqual(
                 authors,
                 {
-                    "Student 1|student1@example.test",
-                    "Student 2|student2@example.test",
-                    "Student 3|student3@example.test",
-                    "Student 4|student4@example.test",
+                    "Student 1|student1.generated@example.test",
+                    "Student 2|student2.generated@example.test",
+                    "Student 3|student3.generated@example.test",
+                    "Student 4|student4.generated@example.test",
                 },
             )
 

@@ -238,7 +238,7 @@ class SyntheticRepositoryGenerator:
         if destination.exists():
             raise GenerationError(f"Destination already exists: {destination}")
 
-        contributors = build_contributors(config.contributor_count)
+        contributors = build_contributors(config.contributor_count, config.name)
         scenario_plan = scenario_planner(
             contributors=contributors,
             commit_count=commit_generation.generated,
@@ -323,7 +323,11 @@ class SyntheticRepositoryGenerator:
             "start_date": config.start_date.isoformat(),
             "seed": config.seed,
             "identities": [
-                {"name": contributor.name, "email": contributor.email}
+                {
+                    "synthetic_student_id": contributor.synthetic_student_id,
+                    "name": contributor.name,
+                    "email": contributor.email,
+                }
                 for contributor in contributors
             ],
             "expected_commit_distribution": {

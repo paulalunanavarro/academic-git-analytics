@@ -47,7 +47,7 @@ class Command(BaseCommand):
         github_service = GitHubRepositoryService(GitHubClient(token=token))
         try:
             repository_data = github_service.fetch_repository(owner, repository_name)
-            repository_context = github_service.fetch_synthetic_academic_context(
+            synthetic_manifest = github_service.fetch_synthetic_manifest(
                 owner,
                 repository_name,
                 ref=repository_data.default_branch,
@@ -55,12 +55,21 @@ class Command(BaseCommand):
             validate_repository_academic_context(
                 project,
                 repository_data,
-                repository_context,
+                (
+                    synthetic_manifest.academic_context
+                    if synthetic_manifest
+                    else None
+                ),
             )
             snapshot = github_service.fetch(
                 owner,
                 repository_name,
                 repository_data=repository_data,
+                synthetic_identities=(
+                    synthetic_manifest.identities
+                    if synthetic_manifest
+                    else ()
+                ),
             )
             result = RepositorySyncService().persist(project, snapshot)
         except (

@@ -89,3 +89,64 @@ class ContributorConstraintTests(TestCase):
             )
 
         self.assertEqual(Contributor.objects.count(), 2)
+
+    def test_real_contributor_can_leave_synthetic_student_id_null(self):
+        contributor = Contributor.objects.create(
+            repository=self.repository,
+            github_username="alice",
+        )
+
+        self.assertIsNone(contributor.synthetic_student_id)
+
+    def test_synthetic_student_id_is_stored(self):
+        contributor = Contributor.objects.create(
+            repository=self.repository,
+            display_name="Student 1",
+            email="student1.repository-one@example.test",
+            synthetic_student_id="SYN-repository-one-01",
+        )
+
+        self.assertEqual(
+            contributor.synthetic_student_id,
+            "SYN-repository-one-01",
+        )
+
+    def test_synthetic_student_id_is_unique_per_repository(self):
+        Contributor.objects.create(
+            repository=self.repository,
+            display_name="Student 1",
+            email="student1.repository-one@example.test",
+            synthetic_student_id="SYN-repository-one-01",
+        )
+
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Contributor.objects.create(
+                repository=self.repository,
+                display_name="Student 2",
+                email="student2.repository-one@example.test",
+                synthetic_student_id="syn-REPOSITORY-one-01",
+            )
+
+    def test_synthetic_student_id_can_be_reused_in_another_repository(self):
+        second_repository = Repository.objects.create(
+            project=self.repository.project,
+            name="repository-two",
+            github_url="https://github.com/example/repository-two",
+            github_id=1002,
+            owner="example",
+        )
+
+        for repository in (self.repository, second_repository):
+            Contributor.objects.create(
+                repository=repository,
+                display_name="Student 1",
+                email=f"student1.{repository.name}@example.test",
+                synthetic_student_id="SYN-STUDENT-001",
+            )
+
+        self.assertEqual(
+            Contributor.objects.filter(
+                synthetic_student_id="SYN-STUDENT-001"
+            ).count(),
+            2,
+        )

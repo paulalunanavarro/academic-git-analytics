@@ -30,7 +30,9 @@ from .services import (
     GitHubRepositoryService,
     GitHubRepositorySnapshot,
     RepositoryAcademicContext,
+    SyntheticContributorIdentity,
     SyntheticManifestError,
+    SyntheticRepositoryManifest,
     validate_repository_academic_context,
 )
 
@@ -279,6 +281,32 @@ class ManifestGitHubClient(FakeGitHubClient):
         yield from super().iter_commits(owner, repository)
 
 
+class SyntheticAnonymousManifestGitHubClient(ManifestGitHubClient):
+    def __init__(self, manifest, *, email):
+        super().__init__(manifest)
+        self.email = email
+
+    def iter_contributors(self, owner, repository):
+        self.activity_calls += 1
+        yield {
+            "name": "Student 1",
+            "email": self.email,
+            "type": "Anonymous",
+            "contributions": 1,
+        }
+
+    def iter_commits(self, owner, repository):
+        self.activity_calls += 1
+        yield {"sha": "anonymous123"}
+
+    def get_commit(self, owner, repository, sha):
+        return AnonymousGitHubClient(email=self.email).get_commit(
+            owner,
+            repository,
+            sha,
+        )
+
+
 class GitHubRepositoryServiceTests(SimpleTestCase):
     def test_loads_synthetic_academic_context_and_ignores_actual_count(self):
         client = ManifestGitHubClient(
@@ -300,6 +328,58 @@ class GitHubRepositoryServiceTests(SimpleTestCase):
         self.assertEqual(
             context,
             RepositoryAcademicContext("assignment", "group", 4),
+        )
+
+    def test_loads_new_and_legacy_synthetic_identities(self):
+        client = ManifestGitHubClient(
+            {
+                "synthetic": True,
+                "academic_context": {
+                    "work_type": "assignment",
+                    "collaboration_mode": "group",
+                    "expected_contributors": 2,
+                },
+                "identities": [
+                    {
+                        "synthetic_student_id": "SYN-repo-01",
+                        "name": "Student 1",
+                        "email": "student1.repo@example.test",
+                    },
+                    {
+                        "name": "Student 2",
+                        "email": "student2@example.test",
+                    },
+                ],
+            }
+        )
+
+        manifest = GitHubRepositoryService(client).fetch_synthetic_manifest(
+            "owner",
+            "repo",
+            ref="main",
+        )
+
+        self.assertEqual(
+            manifest,
+            SyntheticRepositoryManifest(
+                academic_context=RepositoryAcademicContext(
+                    "assignment",
+                    "group",
+                    2,
+                ),
+                identities=(
+                    SyntheticContributorIdentity(
+                        "SYN-repo-01",
+                        "Student 1",
+                        "student1.repo@example.test",
+                    ),
+                    SyntheticContributorIdentity(
+                        None,
+                        "Student 2",
+                        "student2@example.test",
+                    ),
+                ),
+            ),
         )
 
     def test_missing_manifest_is_allowed(self):
@@ -368,6 +448,41 @@ class GitHubRepositoryServiceTests(SimpleTestCase):
         self.assertIsNone(snapshot.contributors[0].github_username)
         self.assertEqual(snapshot.contributors[0].display_name, "Student 1")
         self.assertEqual(snapshot.contributors[0].email, "")
+
+    def test_synthetic_identity_is_resolved_preferentially_by_email(self):
+        identities = (
+            SyntheticContributorIdentity(
+                "SYN-wrong-name-match",
+                "Student 1",
+                "other@example.test",
+            ),
+            SyntheticContributorIdentity(
+                "SYN-email-match",
+                "Different name",
+                "student1.repo@example.test",
+            ),
+        )
+
+        snapshot = GitHubRepositoryService(
+            AnonymousGitHubClient(email="STUDENT1.REPO@example.test")
+        ).fetch("owner", "repo", synthetic_identities=identities)
+
+        self.assertEqual(
+            snapshot.contributors[0].synthetic_student_id,
+            "SYN-email-match",
+        )
+
+    def test_ambiguous_name_does_not_assign_synthetic_identity(self):
+        identities = (
+            SyntheticContributorIdentity("SYN-one-01", "Student 1", ""),
+            SyntheticContributorIdentity("SYN-two-01", "student 1", ""),
+        )
+
+        snapshot = GitHubRepositoryService(
+            AnonymousGitHubClient(email="")
+        ).fetch("owner", "repo", synthetic_identities=identities)
+
+        self.assertIsNone(snapshot.contributors[0].synthetic_student_id)
 
 
 class AcademicContextValidationTests(SimpleTestCase):
@@ -468,6 +583,7 @@ class SyncGitHubRepositoryCommandTests(TestCase):
         self._sync(ManifestGitHubClient(missing=True), self.group_project)
 
         self.assertEqual(Repository.objects.count(), 1)
+        self.assertIsNone(Contributor.objects.get().synthetic_student_id)
         self.assertEqual(Commit.objects.count(), 1)
 
     def test_each_context_mismatch_cancels_before_activity_or_writes(self):
@@ -541,6 +657,45 @@ class SyncGitHubRepositoryCommandTests(TestCase):
         self.assertIn("Commits creados: 0", output)
         self.assertIn("Commits existentes: 1", output)
 
+    def test_new_synthetic_identity_reaches_contributor_idempotently(self):
+        identity = {
+            "synthetic_student_id": "SYN-synthetic-repository-01",
+            "name": "Student 1",
+            "email": "student1.synthetic-repository@example.test",
+        }
+        client = SyntheticAnonymousManifestGitHubClient(
+            self._manifest(identities=[identity]),
+            email=identity["email"],
+        )
+
+        self._sync(client, self.group_project)
+        self._sync(client, self.group_project)
+
+        self.assertEqual(Contributor.objects.count(), 1)
+        contributor = Contributor.objects.get()
+        self.assertEqual(
+            contributor.synthetic_student_id,
+            "SYN-synthetic-repository-01",
+        )
+        self.assertEqual(contributor.display_name, "Student 1")
+        self.assertEqual(contributor.email, identity["email"])
+        self.assertEqual(Commit.objects.get().contributor, contributor)
+
+    def test_legacy_synthetic_identity_without_id_remains_supported(self):
+        identity = {
+            "name": "Student 1",
+            "email": "student1@example.test",
+        }
+        client = SyntheticAnonymousManifestGitHubClient(
+            self._manifest(identities=[identity]),
+            email=identity["email"],
+        )
+
+        self._sync(client, self.group_project)
+
+        self.assertEqual(Contributor.objects.count(), 1)
+        self.assertIsNone(Contributor.objects.get().synthetic_student_id)
+
     def test_existing_repository_is_unchanged_after_context_mismatch(self):
         compatible_client = ManifestGitHubClient(self._manifest())
         self._sync(compatible_client, self.group_project)
@@ -608,8 +763,9 @@ class SyncGitHubRepositoryCommandTests(TestCase):
         collaboration_mode="group",
         expected_contributors=4,
         actual_contributors=1,
+        identities=None,
     ):
-        return {
+        manifest = {
             "synthetic": True,
             "academic_context": {
                 "work_type": work_type,
@@ -618,6 +774,9 @@ class SyncGitHubRepositoryCommandTests(TestCase):
                 "actual_contributors": actual_contributors,
             },
         }
+        if identities is not None:
+            manifest["identities"] = identities
+        return manifest
 
     def _project(self, title, **context):
         return Project.objects.create(

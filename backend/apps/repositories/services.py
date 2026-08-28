@@ -119,6 +119,8 @@ class RepositorySyncService:
             contributor.display_name = data.display_name
             contributor.email = data.email
             contributor.avatar_url = data.avatar_url
+            if data.synthetic_student_id is not None:
+                contributor.synthetic_student_id = data.synthetic_student_id
             contributor.save()
             by_identity[identity] = contributor
 

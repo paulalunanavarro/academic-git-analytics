@@ -222,7 +222,7 @@ class ScenarioPlanningTests(unittest.TestCase):
         duration_days=30,
     ):
         return get_scenario(scenario)(
-            contributors=build_contributors(contributor_count),
+            contributors=build_contributors(contributor_count, "scenario-plan"),
             commit_count=commit_count,
             duration_days=duration_days,
             start_date=START_DATE,

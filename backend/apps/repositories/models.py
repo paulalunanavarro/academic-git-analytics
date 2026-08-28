@@ -42,6 +42,7 @@ class Contributor(models.Model):
     display_name = models.CharField(max_length=255, blank=True)
     email = models.EmailField(blank=True)
     avatar_url = models.URLField(max_length=500, blank=True)
+    synthetic_student_id = models.CharField(max_length=255, null=True, blank=True)
 
     class Meta:
         constraints = [
@@ -68,6 +69,12 @@ class Contributor(models.Model):
                     & ~models.Q(display_name="")
                 ),
                 name="unique_anonymous_name_repository",
+            ),
+            models.UniqueConstraint(
+                Lower("synthetic_student_id"),
+                "repository",
+                condition=models.Q(synthetic_student_id__isnull=False),
+                name="unique_synthetic_student_id_repository",
             ),
         ]
         ordering = ["github_username"]
