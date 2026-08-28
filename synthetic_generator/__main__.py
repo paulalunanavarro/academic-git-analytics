@@ -4,7 +4,13 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from .generator import GenerationConfig, GenerationError, SyntheticRepositoryGenerator
+from .generator import (
+    COLLABORATION_MODES,
+    WORK_TYPES,
+    GenerationConfig,
+    GenerationError,
+    SyntheticRepositoryGenerator,
+)
 from .github_publisher import (
     GitHubPublisher,
     PublicationConfig,
@@ -52,6 +58,12 @@ def build_parser():
     generate_parser.add_argument("--days", required=True, type=int)
     generate_parser.add_argument("--start-date", required=True, type=parse_date)
     generate_parser.add_argument("--seed", type=int)
+    generate_parser.add_argument("--work-type", choices=WORK_TYPES)
+    generate_parser.add_argument(
+        "--collaboration-mode",
+        choices=COLLABORATION_MODES,
+    )
+    generate_parser.add_argument("--expected-contributors", type=int)
     generate_parser.add_argument(
         "--publish",
         action="store_true",
@@ -81,6 +93,9 @@ def main(argv=None):
         duration_days=args.days,
         start_date=args.start_date,
         seed=args.seed,
+        work_type=args.work_type,
+        collaboration_mode=args.collaboration_mode,
+        expected_contributors=args.expected_contributors,
     )
     try:
         result = SyntheticRepositoryGenerator().generate(config)
@@ -111,6 +126,13 @@ def print_generation_summary(result):
     print(f"Contributors: {result.contributor_count}")
     print(f"Commits: {result.commit_count}")
     print(f"Duración simulada: {result.duration_days} días\n")
+    print(f"Work type: {result.academic_context.work_type}")
+    print(f"Collaboration mode: {result.academic_context.collaboration_mode}")
+    print(
+        "Expected contributors: "
+        f"{result.academic_context.expected_contributors}"
+    )
+    print(f"Actual contributors: {result.academic_context.actual_contributors}\n")
     print("Ruta:")
     print(result.path)
 

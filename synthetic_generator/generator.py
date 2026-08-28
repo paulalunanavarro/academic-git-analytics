@@ -15,10 +15,32 @@ from .templates import available_templates, get_template
 PACKAGE_ROOT = Path(__file__).resolve().parent
 DEFAULT_OUTPUT_ROOT = PACKAGE_ROOT / "output"
 VALID_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+WORK_TYPES = ("assignment", "project", "exam")
+COLLABORATION_MODES = ("individual", "group")
+GROUP_ONLY_SCENARIOS = {
+    "dominant_contributor",
+    "dual_dominant_contributors",
+}
 
 
 class GenerationError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class AcademicContext:
+    work_type: str
+    collaboration_mode: str
+    expected_contributors: int
+    actual_contributors: int
+
+    def as_manifest(self):
+        return {
+            "work_type": self.work_type,
+            "collaboration_mode": self.collaboration_mode,
+            "expected_contributors": self.expected_contributors,
+            "actual_contributors": self.actual_contributors,
+        }
 
 
 @dataclass(frozen=True)
@@ -32,6 +54,9 @@ class GenerationConfig:
     template: str = "generic_python"
     seed: int | None = None
     output_root: Path = DEFAULT_OUTPUT_ROOT
+    work_type: str | None = None
+    collaboration_mode: str | None = None
+    expected_contributors: int | None = None
 
     def validate(self):
         if not isinstance(self.name, str) or not self.name.strip():
@@ -53,6 +78,65 @@ class GenerationConfig:
         self._validate_positive_integer(self.duration_days, "days")
         if not isinstance(self.start_date, date):
             raise GenerationError("Start date must be a valid date.")
+        academic_context = self.resolve_academic_context()
+        if academic_context.work_type not in WORK_TYPES:
+            allowed = ", ".join(WORK_TYPES)
+            raise GenerationError(
+                f"Unknown work type: {academic_context.work_type}. "
+                f"Available work types: {allowed}"
+            )
+        if academic_context.collaboration_mode not in COLLABORATION_MODES:
+            allowed = ", ".join(COLLABORATION_MODES)
+            raise GenerationError(
+                "Unknown collaboration mode: "
+                f"{academic_context.collaboration_mode}. "
+                f"Available collaboration modes: {allowed}"
+            )
+        self._validate_positive_integer(
+            academic_context.expected_contributors,
+            "expected contributors",
+        )
+        if (
+            academic_context.collaboration_mode == "individual"
+            and academic_context.expected_contributors != 1
+        ):
+            raise GenerationError(
+                "Individual work must expect exactly one contributor."
+            )
+        if (
+            academic_context.collaboration_mode == "group"
+            and academic_context.expected_contributors < 2
+        ):
+            raise GenerationError(
+                "Group work must expect at least two contributors."
+            )
+        if (
+            academic_context.collaboration_mode == "individual"
+            and self.scenario in GROUP_ONLY_SCENARIOS
+        ):
+            raise GenerationError(
+                f"Scenario '{self.scenario}' requires a group collaboration context."
+            )
+
+    def resolve_academic_context(self):
+        collaboration_mode = self.collaboration_mode
+        if collaboration_mode is None:
+            collaboration_mode = (
+                "individual" if self.contributor_count == 1 else "group"
+            )
+        expected_contributors = self.expected_contributors
+        if expected_contributors is None:
+            expected_contributors = (
+                1
+                if collaboration_mode == "individual"
+                else self.contributor_count
+            )
+        return AcademicContext(
+            work_type=self.work_type if self.work_type is not None else "assignment",
+            collaboration_mode=collaboration_mode,
+            expected_contributors=expected_contributors,
+            actual_contributors=self.contributor_count,
+        )
 
     def _validate_positive_integer(self, value, label):
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
@@ -67,6 +151,7 @@ class GenerationResult:
     contributor_count: int
     commit_count: int
     duration_days: int
+    academic_context: AcademicContext
     path: Path
     expected_commit_distribution: dict[str, int]
 
@@ -74,6 +159,7 @@ class GenerationResult:
 class SyntheticRepositoryGenerator:
     def generate(self, config):
         config.validate()
+        academic_context = config.resolve_academic_context()
         project_template = get_template(config.template)
         scenario_planner = get_scenario(config.scenario)
         output_root = Path(config.output_root).resolve()
@@ -107,6 +193,7 @@ class SyntheticRepositoryGenerator:
                     distribution,
                     project_template,
                     scenario_plan.ground_truth,
+                    academic_context,
                 )
 
                 git = GitManager(repository_path)
@@ -133,6 +220,7 @@ class SyntheticRepositoryGenerator:
             contributor_count=config.contributor_count,
             commit_count=config.commit_count,
             duration_days=config.duration_days,
+            academic_context=academic_context,
             path=destination,
             expected_commit_distribution={
                 contributor.name: distribution.get(contributor.name, 0)
@@ -148,6 +236,7 @@ class SyntheticRepositoryGenerator:
         distribution,
         project_template,
         scenario_ground_truth,
+        academic_context,
     ):
         manifest = {
             "synthetic": True,
@@ -167,6 +256,7 @@ class SyntheticRepositoryGenerator:
                 for contributor in contributors
             },
             "scenario_ground_truth": scenario_ground_truth,
+            "academic_context": academic_context.as_manifest(),
             "project": project_template.metadata.as_manifest(),
         }
         manifest_path = repository_path / "synthetic_manifest.json"

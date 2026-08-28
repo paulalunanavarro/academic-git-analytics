@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 from synthetic_generator.generator import (
+    AcademicContext,
     GenerationConfig,
     GenerationError,
     SyntheticRepositoryGenerator,
@@ -44,6 +45,9 @@ class GenerationConfigTests(unittest.TestCase):
             replace(self.valid_config, contributor_count=0),
             replace(self.valid_config, commit_count=0),
             replace(self.valid_config, duration_days=0),
+            replace(self.valid_config, work_type="unknown"),
+            replace(self.valid_config, collaboration_mode="unknown"),
+            replace(self.valid_config, expected_contributors=0),
         )
 
         for config in invalid_configs:
@@ -54,6 +58,90 @@ class GenerationConfigTests(unittest.TestCase):
     def test_unknown_template_has_specific_error(self):
         with self.assertRaisesRegex(GenerationError, "Unknown template"):
             replace(self.valid_config, template="missing_template").validate()
+
+    def test_legacy_context_is_inferred_from_actual_contributors(self):
+        group_context = self.valid_config.resolve_academic_context()
+        individual_context = replace(
+            self.valid_config,
+            contributor_count=1,
+        ).resolve_academic_context()
+
+        self.assertEqual(
+            group_context,
+            AcademicContext("assignment", "group", 4, 4),
+        )
+        self.assertEqual(
+            individual_context,
+            AcademicContext("assignment", "individual", 1, 1),
+        )
+
+    def test_group_context_allows_fewer_actual_than_expected_contributors(self):
+        config = replace(
+            self.valid_config,
+            contributor_count=1,
+            collaboration_mode="group",
+            expected_contributors=4,
+        )
+
+        config.validate()
+
+        self.assertEqual(
+            config.resolve_academic_context(),
+            AcademicContext("assignment", "group", 4, 1),
+        )
+
+    def test_rejects_invalid_academic_contexts(self):
+        cases = (
+            (
+                replace(
+                    self.valid_config,
+                    collaboration_mode="individual",
+                    expected_contributors=2,
+                ),
+                "Individual work must expect exactly one contributor",
+            ),
+            (
+                replace(
+                    self.valid_config,
+                    collaboration_mode="individual",
+                    expected_contributors=4,
+                ),
+                "Individual work must expect exactly one contributor",
+            ),
+            (
+                replace(
+                    self.valid_config,
+                    collaboration_mode="group",
+                    expected_contributors=1,
+                ),
+                "Group work must expect at least two contributors",
+            ),
+        )
+
+        for config, message in cases:
+            with self.subTest(config=config):
+                with self.assertRaisesRegex(GenerationError, message):
+                    config.validate()
+
+    def test_individual_context_rejects_group_only_scenarios(self):
+        for scenario in (
+            "dominant_contributor",
+            "dual_dominant_contributors",
+        ):
+            with self.subTest(scenario=scenario):
+                config = replace(
+                    self.valid_config,
+                    scenario=scenario,
+                    contributor_count=1,
+                    collaboration_mode="individual",
+                    expected_contributors=1,
+                )
+
+                with self.assertRaisesRegex(
+                    GenerationError,
+                    f"Scenario '{scenario}' requires a group collaboration context",
+                ):
+                    config.validate()
 
     def test_balanced_plan_is_reproducible_and_even(self):
         contributors = build_contributors(4)
@@ -73,6 +161,83 @@ class GenerationConfigTests(unittest.TestCase):
 
 @unittest.skipUnless(GIT_AVAILABLE, "Git executable is required")
 class SyntheticRepositoryGeneratorTests(unittest.TestCase):
+    def test_individual_context_generates_with_supported_scenarios(self):
+        supported_scenarios = (
+            "balanced",
+            "last_minute",
+            "irregular",
+            "low_activity",
+        )
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_root = Path(temporary_directory)
+            for scenario in supported_scenarios:
+                with self.subTest(scenario=scenario):
+                    config = self._config(
+                        output_root,
+                        name=f"individual-{scenario}",
+                        scenario=scenario,
+                        contributor_count=1,
+                        commit_count=5,
+                        work_type="exam",
+                        collaboration_mode="individual",
+                        expected_contributors=1,
+                    )
+
+                    result = SyntheticRepositoryGenerator().generate(config)
+
+                    authors = set(
+                        self._git(result.path, "log", "--format=%an|%ae").splitlines()
+                    )
+                    self.assertEqual(
+                        authors,
+                        {"Student 1|student1@example.test"},
+                    )
+                    manifest = json.loads(
+                        (result.path / "synthetic_manifest.json").read_text(
+                            encoding="utf-8"
+                        )
+                    )
+                    self.assertEqual(len(manifest["identities"]), 1)
+                    self.assertEqual(
+                        manifest["academic_context"],
+                        {
+                            "work_type": "exam",
+                            "collaboration_mode": "individual",
+                            "expected_contributors": 1,
+                            "actual_contributors": 1,
+                        },
+                    )
+
+    def test_group_context_records_expected_and_actual_contributors_separately(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_root = Path(temporary_directory)
+            config = self._config(
+                output_root,
+                name="group-one-active",
+                contributor_count=1,
+                collaboration_mode="group",
+                expected_contributors=4,
+            )
+
+            result = SyntheticRepositoryGenerator().generate(config)
+
+            manifest = json.loads(
+                (result.path / "synthetic_manifest.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                manifest["academic_context"],
+                {
+                    "work_type": "assignment",
+                    "collaboration_mode": "group",
+                    "expected_contributors": 4,
+                    "actual_contributors": 1,
+                },
+            )
+            self.assertEqual(
+                result.expected_commit_distribution,
+                {"Student 1": config.commit_count},
+            )
+
     def test_every_scenario_generates_with_the_generic_template(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             output_root = Path(temporary_directory)
@@ -126,6 +291,15 @@ class SyntheticRepositoryGeneratorTests(unittest.TestCase):
             self.assertTrue(manifest["synthetic"])
             self.assertEqual(manifest["template"], "generic_python")
             self.assertEqual(manifest["scenario"], "balanced")
+            self.assertEqual(
+                manifest["academic_context"],
+                {
+                    "work_type": "assignment",
+                    "collaboration_mode": "group",
+                    "expected_contributors": 4,
+                    "actual_contributors": 4,
+                },
+            )
             self.assertEqual(manifest["requested_commits"], 20)
             self.assertEqual(
                 manifest["expected_commit_distribution"],
@@ -293,17 +467,24 @@ class SyntheticRepositoryGeneratorTests(unittest.TestCase):
         template="generic_python",
         duration_days=14,
         scenario="balanced",
+        contributor_count=4,
+        work_type=None,
+        collaboration_mode=None,
+        expected_contributors=None,
     ):
         return GenerationConfig(
             name=name,
             template=template,
             scenario=scenario,
-            contributor_count=4,
+            contributor_count=contributor_count,
             commit_count=commit_count,
             duration_days=duration_days,
             start_date=date(2026, 3, 1),
             seed=42,
             output_root=output_root,
+            work_type=work_type,
+            collaboration_mode=collaboration_mode,
+            expected_contributors=expected_contributors,
         )
 
     def _git(self, repository_path, *arguments):

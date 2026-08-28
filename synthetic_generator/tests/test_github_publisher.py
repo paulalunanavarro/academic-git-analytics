@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from synthetic_generator.__main__ import main
+from synthetic_generator.generator import AcademicContext
 from synthetic_generator.github_publisher import (
     GitHubOrganizationClient,
     GitHubPublicationAPIError,
@@ -198,6 +199,7 @@ class GeneratorCommandTests(unittest.TestCase):
             contributor_count=2,
             commit_count=3,
             duration_days=4,
+            academic_context=AcademicContext("assignment", "group", 2, 2),
             path=Path("synthetic_generator/output/local-only"),
         )
         arguments = [
@@ -241,6 +243,7 @@ class GeneratorCommandTests(unittest.TestCase):
             contributor_count=4,
             commit_count=20,
             duration_days=14,
+            academic_context=AcademicContext("assignment", "group", 4, 4),
             path=Path("synthetic_generator/output/aii-published"),
         )
         remote = RemoteRepository(
@@ -266,6 +269,12 @@ class GeneratorCommandTests(unittest.TestCase):
             "14",
             "--start-date",
             "2026-03-01",
+            "--work-type",
+            "assignment",
+            "--collaboration-mode",
+            "group",
+            "--expected-contributors",
+            "4",
             "--publish",
         ]
         publication_config = PublicationConfig("example-org", "generator-token")
@@ -289,6 +298,9 @@ class GeneratorCommandTests(unittest.TestCase):
         generated_config = generator_class.return_value.generate.call_args.args[0]
         self.assertEqual(generated_config.template, "aii_django_retrieval")
         self.assertEqual(generated_config.scenario, "last_minute")
+        self.assertEqual(generated_config.work_type, "assignment")
+        self.assertEqual(generated_config.collaboration_mode, "group")
+        self.assertEqual(generated_config.expected_contributors, 4)
         publisher_class.return_value.publish.assert_called_once_with(
             result.path,
             result.name,
