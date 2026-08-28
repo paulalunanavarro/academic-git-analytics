@@ -3,7 +3,11 @@ import os
 from django.core.management.base import BaseCommand, CommandError
 
 from apps.github_api.client import GitHubAPIError, GitHubClient
-from apps.github_api.services import GitHubRepositoryService
+from apps.github_api.services import (
+    AcademicContextMismatchError,
+    GitHubRepositoryService,
+    validate_repository_academic_context,
+)
 from apps.projects.models import Project
 from apps.repositories.services import RepositorySyncError, RepositorySyncService
 
@@ -42,9 +46,28 @@ class Command(BaseCommand):
 
         github_service = GitHubRepositoryService(GitHubClient(token=token))
         try:
-            snapshot = github_service.fetch(owner, repository_name)
+            repository_data = github_service.fetch_repository(owner, repository_name)
+            repository_context = github_service.fetch_synthetic_academic_context(
+                owner,
+                repository_name,
+                ref=repository_data.default_branch,
+            )
+            validate_repository_academic_context(
+                project,
+                repository_data,
+                repository_context,
+            )
+            snapshot = github_service.fetch(
+                owner,
+                repository_name,
+                repository_data=repository_data,
+            )
             result = RepositorySyncService().persist(project, snapshot)
-        except (GitHubAPIError, RepositorySyncError) as exc:
+        except (
+            AcademicContextMismatchError,
+            GitHubAPIError,
+            RepositorySyncError,
+        ) as exc:
             raise CommandError(str(exc)) from exc
 
         self.stdout.write(

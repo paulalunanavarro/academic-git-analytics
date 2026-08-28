@@ -1,7 +1,16 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import json
 
 from .client import GitHubInvalidResponseError, GitHubNotFoundError
+
+
+class SyntheticManifestError(GitHubInvalidResponseError):
+    pass
+
+
+class AcademicContextMismatchError(Exception):
+    pass
 
 
 @dataclass(frozen=True)
@@ -43,14 +52,85 @@ class GitHubRepositorySnapshot:
     commits: tuple[GitHubCommitData, ...]
 
 
+@dataclass(frozen=True)
+class RepositoryAcademicContext:
+    work_type: str
+    collaboration_mode: str
+    expected_contributors: int
+
+
 class GitHubRepositoryService:
     def __init__(self, client):
         self.client = client
 
-    def fetch(self, owner, repository):
-        repository_data = self._transform_repository(
+    def fetch_repository(self, owner, repository):
+        return self._transform_repository(
             self.client.get_repository(owner, repository)
         )
+
+    def fetch_synthetic_academic_context(
+        self,
+        owner,
+        repository,
+        ref=None,
+    ):
+        try:
+            content = self.client.get_repository_file(
+                owner,
+                repository,
+                "synthetic_manifest.json",
+                ref=ref,
+            )
+        except GitHubNotFoundError:
+            return None
+
+        try:
+            manifest = json.loads(content.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise SyntheticManifestError(
+                "synthetic_manifest.json is not valid UTF-8 JSON."
+            ) from exc
+        if not isinstance(manifest, dict):
+            raise SyntheticManifestError(
+                "synthetic_manifest.json must contain a JSON object."
+            )
+        if manifest.get("synthetic") is not True:
+            return None
+
+        context = manifest.get("academic_context")
+        if not isinstance(context, dict):
+            raise SyntheticManifestError(
+                "Synthetic manifest is missing a valid academic_context object."
+            )
+        work_type = context.get("work_type")
+        collaboration_mode = context.get("collaboration_mode")
+        expected_contributors = context.get("expected_contributors")
+        if not isinstance(work_type, str) or not work_type:
+            raise SyntheticManifestError(
+                "Synthetic manifest academic_context has an invalid work_type."
+            )
+        if not isinstance(collaboration_mode, str) or not collaboration_mode:
+            raise SyntheticManifestError(
+                "Synthetic manifest academic_context has an invalid "
+                "collaboration_mode."
+            )
+        if (
+            isinstance(expected_contributors, bool)
+            or not isinstance(expected_contributors, int)
+            or expected_contributors <= 0
+        ):
+            raise SyntheticManifestError(
+                "Synthetic manifest academic_context has an invalid "
+                "expected_contributors."
+            )
+        return RepositoryAcademicContext(
+            work_type=work_type,
+            collaboration_mode=collaboration_mode,
+            expected_contributors=expected_contributors,
+        )
+
+    def fetch(self, owner, repository, repository_data=None):
+        repository_data = repository_data or self.fetch_repository(owner, repository)
         contributors = {}
 
         for payload in self.client.iter_contributors(owner, repository):
@@ -87,7 +167,6 @@ class GitHubRepositoryService:
             contributors=tuple(contributors.values()),
             commits=tuple(commits),
         )
-
     def _load_contributor(self, payload):
         if not isinstance(payload, dict):
             raise GitHubInvalidResponseError(
@@ -242,3 +321,39 @@ class GitHubRepositoryService:
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         return parsed
+
+
+def validate_repository_academic_context(
+    project,
+    repository,
+    repository_context,
+):
+    if repository_context is None:
+        return
+
+    project_context = {
+        "work_type": project.work_type,
+        "collaboration_mode": project.collaboration_mode,
+        "expected_contributors": project.expected_contributors,
+    }
+    manifest_context = {
+        "work_type": repository_context.work_type,
+        "collaboration_mode": repository_context.collaboration_mode,
+        "expected_contributors": repository_context.expected_contributors,
+    }
+    mismatches = [
+        field
+        for field in manifest_context
+        if manifest_context[field] != project_context[field]
+    ]
+    if not mismatches:
+        return
+
+    mismatch_list = ", ".join(mismatches)
+    raise AcademicContextMismatchError(
+        "Academic context mismatch for repository "
+        f"{repository.owner}/{repository.name}. "
+        f"Repository academic context: {manifest_context}. "
+        f"Project {project.pk} academic context: {project_context}. "
+        f"Mismatched fields: {mismatch_list}. Synchronization cancelled."
+    )

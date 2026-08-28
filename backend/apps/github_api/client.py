@@ -46,6 +46,22 @@ class GitHubClient:
     def get_repository(self, owner, repository):
         return self._get_json(self._repository_path(owner, repository))
 
+    def get_repository_file(self, owner, repository, path, ref=None):
+        encoded_path = quote(path.strip("/"), safe="/")
+        repository_path = self._repository_path(owner, repository)
+        params = {"ref": ref} if ref else None
+        response = self._request(
+            self._url(f"{repository_path}/contents/{encoded_path}"),
+            params=params,
+            headers={"Accept": "application/vnd.github.raw+json"},
+        )
+        content = response.content
+        if not isinstance(content, bytes):
+            raise GitHubInvalidResponseError(
+                "GitHub returned invalid repository file content."
+            )
+        return content
+
     def iter_contributors(self, owner, repository):
         yield from self._paginate(
             f"{self._repository_path(owner, repository)}/contributors",
@@ -117,11 +133,12 @@ class GitHubClient:
             )
         return dict(payload)
 
-    def _request(self, url, params=None):
+    def _request(self, url, params=None, headers=None):
+        request_headers = {**self.headers, **(headers or {})}
         try:
             response = self.session.get(
                 url,
-                headers=self.headers,
+                headers=request_headers,
                 params=params,
                 timeout=self.timeout,
             )
