@@ -7,9 +7,11 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from synthetic_generator.generator import (
     AcademicContext,
+    CommitGeneration,
     GenerationConfig,
     GenerationError,
     SyntheticRepositoryGenerator,
@@ -58,6 +60,100 @@ class GenerationConfigTests(unittest.TestCase):
     def test_unknown_template_has_specific_error(self):
         with self.assertRaisesRegex(GenerationError, "Unknown template"):
             replace(self.valid_config, template="missing_template").validate()
+
+    def test_fixed_commit_generation_preserves_requested_count(self):
+        self.valid_config.validate()
+
+        with patch("synthetic_generator.generator.random.Random") as random_class:
+            selection = self.valid_config.select_commit_generation()
+
+        self.assertEqual(
+            selection,
+            CommitGeneration(mode="fixed", requested=20, generated=20),
+        )
+        random_class.assert_not_called()
+
+    def test_random_commit_generation_is_seeded_and_inclusive(self):
+        config = replace(
+            self.valid_config,
+            commit_count=None,
+            commit_range=(25, 60),
+        )
+        same = replace(config)
+        different_seed = replace(config, seed=43)
+
+        for candidate in (config, same, different_seed):
+            candidate.validate()
+
+        first = config.select_commit_generation()
+        second = same.select_commit_generation()
+        different = different_seed.select_commit_generation()
+        self.assertEqual(first, second)
+        self.assertEqual(first.generated, 32)
+        self.assertEqual(different.generated, 27)
+        self.assertNotEqual(first.generated, different.generated)
+        self.assertGreaterEqual(first.generated, 25)
+        self.assertLessEqual(first.generated, 60)
+
+    def test_equal_commit_range_bounds_generate_that_exact_count(self):
+        config = replace(
+            self.valid_config,
+            commit_count=None,
+            commit_range=(40, 40),
+        )
+
+        config.validate()
+
+        self.assertEqual(config.select_commit_generation().generated, 40)
+
+    def test_rejects_invalid_commit_selections(self):
+        cases = (
+            (
+                replace(self.valid_config, commit_range=(20, 40)),
+                "not both",
+            ),
+            (
+                replace(self.valid_config, commit_count=None),
+                "either --commits or --commits-range",
+            ),
+            (
+                replace(
+                    self.valid_config,
+                    commit_count=None,
+                    commit_range=(0, 40),
+                ),
+                "minimum commits must be greater than zero",
+            ),
+            (
+                replace(
+                    self.valid_config,
+                    commit_count=None,
+                    commit_range=(-5, 40),
+                ),
+                "minimum commits must be greater than zero",
+            ),
+            (
+                replace(
+                    self.valid_config,
+                    commit_count=None,
+                    commit_range=(20, -1),
+                ),
+                "maximum commits must be greater than zero",
+            ),
+            (
+                replace(
+                    self.valid_config,
+                    commit_count=None,
+                    commit_range=(60, 20),
+                ),
+                "MIN must be less than or equal to MAX",
+            ),
+        )
+
+        for config, message in cases:
+            with self.subTest(config=config):
+                with self.assertRaisesRegex(GenerationError, message):
+                    config.validate()
 
     def test_legacy_context_is_inferred_from_actual_contributors(self):
         group_context = self.valid_config.resolve_academic_context()
@@ -161,6 +257,141 @@ class GenerationConfigTests(unittest.TestCase):
 
 @unittest.skipUnless(GIT_AVAILABLE, "Git executable is required")
 class SyntheticRepositoryGeneratorTests(unittest.TestCase):
+    def test_random_range_generates_selected_git_history_and_manifest(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            config = self._config(
+                Path(temporary_directory),
+                name="random-commits",
+                commit_count=None,
+                commit_range=(25, 60),
+            )
+
+            result = SyntheticRepositoryGenerator().generate(config)
+
+            actual_count = int(
+                self._git(result.path, "rev-list", "--count", "HEAD")
+            )
+            manifest = json.loads(
+                (result.path / "synthetic_manifest.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual(actual_count, 32)
+            self.assertEqual(result.commit_count, actual_count)
+            self.assertEqual(manifest["requested_commits"], actual_count)
+            self.assertEqual(
+                manifest["commit_generation"],
+                {
+                    "mode": "random_range",
+                    "min": 25,
+                    "max": 60,
+                    "generated": actual_count,
+                },
+            )
+
+    def test_random_range_is_reproducible_for_complete_planning(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_root = Path(temporary_directory)
+            results = []
+            for suffix in ("a", "b"):
+                config = self._config(
+                    output_root,
+                    name=f"random-seed-{suffix}",
+                    commit_count=None,
+                    commit_range=(25, 60),
+                )
+                results.append(SyntheticRepositoryGenerator().generate(config))
+
+            self.assertEqual(results[0].commit_count, results[1].commit_count)
+            first_plan = self._git(
+                results[0].path,
+                "log",
+                "--reverse",
+                "--format=%an|%aI",
+            )
+            second_plan = self._git(
+                results[1].path,
+                "log",
+                "--reverse",
+                "--format=%an|%aI",
+            )
+            self.assertEqual(first_plan, second_plan)
+
+    def test_random_range_works_with_every_scenario(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_root = Path(temporary_directory)
+            for scenario in available_scenarios():
+                with self.subTest(scenario=scenario):
+                    config = self._config(
+                        output_root,
+                        name=f"random-{scenario}",
+                        scenario=scenario,
+                        commit_count=None,
+                        commit_range=(7, 7),
+                        duration_days=10,
+                    )
+
+                    result = SyntheticRepositoryGenerator().generate(config)
+
+                    self.assertEqual(result.commit_count, 7)
+                    self.assertEqual(
+                        self._git(result.path, "rev-list", "--count", "HEAD"),
+                        "7",
+                    )
+                    manifest = json.loads(
+                        (result.path / "synthetic_manifest.json").read_text(
+                            encoding="utf-8"
+                        )
+                    )
+                    self.assertEqual(
+                        manifest["scenario_ground_truth"]["behavior"],
+                        scenario,
+                    )
+                    if scenario == "balanced":
+                        self.assertEqual(
+                            sorted(result.expected_commit_distribution.values()),
+                            [1, 2, 2, 2],
+                        )
+                    elif scenario == "dominant_contributor":
+                        self.assertEqual(
+                            result.expected_commit_distribution["Student 1"],
+                            5,
+                        )
+                    elif scenario == "dual_dominant_contributors":
+                        self.assertEqual(
+                            result.expected_commit_distribution["Student 1"]
+                            + result.expected_commit_distribution["Student 2"],
+                            6,
+                        )
+
+    def test_random_range_works_with_individual_context(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            config = self._config(
+                Path(temporary_directory),
+                name="individual-random",
+                contributor_count=1,
+                commit_count=None,
+                commit_range=(20, 45),
+                work_type="exam",
+                collaboration_mode="individual",
+                expected_contributors=1,
+            )
+
+            result = SyntheticRepositoryGenerator().generate(config)
+
+            self.assertEqual(result.commit_count, 40)
+            authors = set(
+                self._git(result.path, "log", "--format=%an").splitlines()
+            )
+            self.assertEqual(authors, {"Student 1"})
+            manifest = json.loads(
+                (result.path / "synthetic_manifest.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual(manifest["academic_context"]["actual_contributors"], 1)
+            self.assertEqual(manifest["commit_generation"]["generated"], 40)
+
     def test_individual_context_generates_with_supported_scenarios(self):
         supported_scenarios = (
             "balanced",
@@ -301,6 +532,10 @@ class SyntheticRepositoryGeneratorTests(unittest.TestCase):
                 },
             )
             self.assertEqual(manifest["requested_commits"], 20)
+            self.assertEqual(
+                manifest["commit_generation"],
+                {"mode": "fixed", "requested": 20, "generated": 20},
+            )
             self.assertEqual(
                 manifest["expected_commit_distribution"],
                 {
@@ -471,6 +706,7 @@ class SyntheticRepositoryGeneratorTests(unittest.TestCase):
         work_type=None,
         collaboration_mode=None,
         expected_contributors=None,
+        commit_range=None,
     ):
         return GenerationConfig(
             name=name,
@@ -485,6 +721,7 @@ class SyntheticRepositoryGeneratorTests(unittest.TestCase):
             work_type=work_type,
             collaboration_mode=collaboration_mode,
             expected_contributors=expected_contributors,
+            commit_range=commit_range,
         )
 
     def _git(self, repository_path, *arguments):

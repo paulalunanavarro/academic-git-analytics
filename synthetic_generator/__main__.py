@@ -54,7 +54,14 @@ def build_parser():
         choices=available_scenarios(),
     )
     generate_parser.add_argument("--contributors", required=True, type=int)
-    generate_parser.add_argument("--commits", required=True, type=int)
+    commit_group = generate_parser.add_mutually_exclusive_group(required=True)
+    commit_group.add_argument("--commits", type=int)
+    commit_group.add_argument(
+        "--commits-range",
+        nargs=2,
+        type=int,
+        metavar=("MIN", "MAX"),
+    )
     generate_parser.add_argument("--days", required=True, type=int)
     generate_parser.add_argument("--start-date", required=True, type=parse_date)
     generate_parser.add_argument("--seed", type=int)
@@ -96,6 +103,11 @@ def main(argv=None):
         work_type=args.work_type,
         collaboration_mode=args.collaboration_mode,
         expected_contributors=args.expected_contributors,
+        commit_range=(
+            tuple(args.commits_range)
+            if args.commits_range is not None
+            else None
+        ),
     )
     try:
         result = SyntheticRepositoryGenerator().generate(config)
@@ -125,6 +137,17 @@ def print_generation_summary(result):
     print(f"Escenario: {result.scenario}")
     print(f"Contributors: {result.contributor_count}")
     print(f"Commits: {result.commit_count}")
+    if result.commit_generation.mode == "fixed":
+        print("Commit mode: fixed")
+        print(f"Requested commits: {result.commit_generation.requested}")
+    else:
+        print("Commit mode: random range")
+        print(
+            "Requested range: "
+            f"{result.commit_generation.minimum}-"
+            f"{result.commit_generation.maximum}"
+        )
+        print(f"Selected commits: {result.commit_generation.generated}")
     print(f"Duración simulada: {result.duration_days} días\n")
     print(f"Work type: {result.academic_context.work_type}")
     print(f"Collaboration mode: {result.academic_context.collaboration_mode}")

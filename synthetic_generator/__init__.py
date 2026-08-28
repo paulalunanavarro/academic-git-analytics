@@ -1,4 +1,5 @@
 from .generator import (
+    CommitGeneration,
     GenerationConfig,
     GenerationError,
     GenerationResult,
@@ -8,6 +9,7 @@ from .templates import available_templates
 
 __all__ = [
     "GenerationConfig",
+    "CommitGeneration",
     "GenerationError",
     "GenerationResult",
     "SyntheticRepositoryGenerator",

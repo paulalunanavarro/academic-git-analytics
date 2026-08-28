@@ -1,5 +1,7 @@
 from collections import Counter
+from contextlib import redirect_stderr
 from datetime import date, timedelta
+from io import StringIO
 import unittest
 
 from synthetic_generator.__main__ import build_parser
@@ -15,6 +17,40 @@ START_DATE = date(2026, 3, 1)
 
 
 class ScenarioRegistryTests(unittest.TestCase):
+    def test_cli_accepts_exactly_one_commit_selection_mode(self):
+        parser = build_parser()
+        base = [
+            "generate",
+            "--name",
+            "commit-selection-test",
+            "--scenario",
+            "balanced",
+            "--contributors",
+            "4",
+            "--days",
+            "30",
+            "--start-date",
+            "2026-03-01",
+        ]
+
+        fixed = parser.parse_args([*base, "--commits", "40"])
+        ranged = parser.parse_args([*base, "--commits-range", "25", "60"])
+
+        self.assertEqual(fixed.commits, 40)
+        self.assertIsNone(fixed.commits_range)
+        self.assertIsNone(ranged.commits)
+        self.assertEqual(ranged.commits_range, [25, 60])
+
+        invalid_arguments = (
+            base,
+            [*base, "--commits", "40", "--commits-range", "25", "60"],
+            [*base, "--commits-range", "not-an-integer", "60"],
+        )
+        for arguments in invalid_arguments:
+            with self.subTest(arguments=arguments):
+                with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                    parser.parse_args(arguments)
+
     def test_all_scenarios_are_available_to_the_cli(self):
         expected = {
             "balanced",

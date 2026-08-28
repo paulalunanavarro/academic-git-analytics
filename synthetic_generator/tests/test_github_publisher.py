@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from synthetic_generator.__main__ import main
-from synthetic_generator.generator import AcademicContext
+from synthetic_generator.generator import AcademicContext, CommitGeneration
 from synthetic_generator.github_publisher import (
     GitHubOrganizationClient,
     GitHubPublicationAPIError,
@@ -200,6 +200,11 @@ class GeneratorCommandTests(unittest.TestCase):
             commit_count=3,
             duration_days=4,
             academic_context=AcademicContext("assignment", "group", 2, 2),
+            commit_generation=CommitGeneration(
+                mode="fixed",
+                requested=3,
+                generated=3,
+            ),
             path=Path("synthetic_generator/output/local-only"),
         )
         arguments = [
@@ -235,15 +240,21 @@ class GeneratorCommandTests(unittest.TestCase):
         self.assertIn("Repositorio sintético generado correctamente.", output.getvalue())
         self.assertNotIn("Repositorio remoto creado", output.getvalue())
 
-    def test_publish_remains_compatible_with_explicit_template(self):
+    def test_publish_remains_compatible_with_random_commit_range(self):
         result = SimpleNamespace(
             name="aii-published",
             template="aii_django_retrieval",
             scenario="last_minute",
             contributor_count=4,
-            commit_count=20,
+            commit_count=27,
             duration_days=14,
             academic_context=AcademicContext("assignment", "group", 4, 4),
+            commit_generation=CommitGeneration(
+                mode="random_range",
+                minimum=20,
+                maximum=30,
+                generated=27,
+            ),
             path=Path("synthetic_generator/output/aii-published"),
         )
         remote = RemoteRepository(
@@ -263,8 +274,9 @@ class GeneratorCommandTests(unittest.TestCase):
             "last_minute",
             "--contributors",
             "4",
-            "--commits",
+            "--commits-range",
             "20",
+            "30",
             "--days",
             "14",
             "--start-date",
@@ -301,6 +313,8 @@ class GeneratorCommandTests(unittest.TestCase):
         self.assertEqual(generated_config.work_type, "assignment")
         self.assertEqual(generated_config.collaboration_mode, "group")
         self.assertEqual(generated_config.expected_contributors, 4)
+        self.assertIsNone(generated_config.commit_count)
+        self.assertEqual(generated_config.commit_range, (20, 30))
         publisher_class.return_value.publish.assert_called_once_with(
             result.path,
             result.name,
