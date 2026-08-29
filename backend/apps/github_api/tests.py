@@ -205,6 +205,12 @@ class FakeGitHubClient:
     def iter_commits(self, owner, repository):
         return iter([{"sha": "abc123"}])
 
+    def iter_issues(self, owner, repository):
+        return iter(())
+
+    def iter_issue_comments(self, owner, repository):
+        return iter(())
+
     def get_commit(self, owner, repository, sha):
         return {
             "sha": sha,
@@ -656,6 +662,8 @@ class SyncGitHubRepositoryCommandTests(TestCase):
         self.assertEqual(Commit.objects.count(), 1)
         self.assertIn("Commits creados: 0", output)
         self.assertIn("Commits existentes: 1", output)
+        self.assertIn("Issues creadas: 0", output)
+        self.assertIn("Comentarios de Issues creados: 0", output)
 
     def test_new_synthetic_identity_reaches_contributor_idempotently(self):
         identity = {

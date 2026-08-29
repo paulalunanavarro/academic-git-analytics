@@ -13,7 +13,10 @@ from apps.repositories.services import RepositorySyncError, RepositorySyncServic
 
 
 class Command(BaseCommand):
-    help = "Synchronize a GitHub repository and its contributors and commits."
+    help = (
+        "Synchronize a GitHub repository, contributors, commits, issues, "
+        "and issue comments."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument("owner", help="GitHub repository owner")
@@ -85,6 +88,10 @@ class Command(BaseCommand):
         )
         self.stdout.write(f"Contributors obtenidos: {len(snapshot.contributors)}")
         self.stdout.write(f"Commits obtenidos: {len(snapshot.commits)}\n")
+        self.stdout.write(f"Issues obtenidas: {len(snapshot.issues)}")
+        self.stdout.write(
+            f"Comentarios de Issues obtenidos: {len(snapshot.issue_comments)}\n"
+        )
         self.stdout.write("Repository guardado: 1")
         self.stdout.write(
             f"Contributors creados: {result.contributors_created}"
@@ -94,6 +101,16 @@ class Command(BaseCommand):
         )
         self.stdout.write(f"Commits creados: {result.commits_created}")
         self.stdout.write(f"Commits existentes: {result.commits_existing}\n")
+        self.stdout.write(f"Issues creadas: {result.issues_created}")
+        self.stdout.write(f"Issues actualizadas: {result.issues_updated}")
+        self.stdout.write(
+            "Comentarios de Issues creados: "
+            f"{result.issue_comments_created}"
+        )
+        self.stdout.write(
+            "Comentarios de Issues actualizados: "
+            f"{result.issue_comments_updated}\n"
+        )
         self.stdout.write(
             self.style.SUCCESS("Sincronización completada correctamente.")
         )

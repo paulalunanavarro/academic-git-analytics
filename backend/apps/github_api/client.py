@@ -76,6 +76,17 @@ class GitHubClient:
             f"{self._repository_path(owner, repository)}/commits"
         )
 
+    def iter_issues(self, owner, repository):
+        yield from self._paginate(
+            f"{self._repository_path(owner, repository)}/issues",
+            params={"state": "all"},
+        )
+
+    def iter_issue_comments(self, owner, repository):
+        yield from self._paginate(
+            f"{self._repository_path(owner, repository)}/issues/comments"
+        )
+
     def get_commit(self, owner, repository, sha):
         path = f"{self._repository_path(owner, repository)}/commits/{quote(sha, safe='')}"
         response = self._request(self._url(path), params={"per_page": 100})

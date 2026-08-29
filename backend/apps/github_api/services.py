@@ -2,6 +2,7 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import json
+from urllib.parse import urlparse
 
 from .client import GitHubInvalidResponseError, GitHubNotFoundError
 
@@ -48,10 +49,53 @@ class GitHubCommitData:
 
 
 @dataclass(frozen=True)
+class GitHubIssueData:
+    github_id: int
+    node_id: str | None
+    number: int
+    title: str
+    body: str | None
+    state: str
+    state_reason: str | None
+    locked: bool
+    author_login: str | None
+    author_github_id: int | None
+    author_type: str | None
+    author_association: str | None
+    comments_count: int
+    labels: list
+    assignees: list
+    milestone: dict | None
+    reactions: dict | None
+    github_url: str
+    github_created_at: datetime
+    github_updated_at: datetime
+    github_closed_at: datetime | None
+
+
+@dataclass(frozen=True)
+class GitHubIssueCommentData:
+    issue_number: int
+    github_id: int
+    node_id: str | None
+    body: str | None
+    author_login: str | None
+    author_github_id: int | None
+    author_type: str | None
+    author_association: str | None
+    reactions: dict | None
+    github_url: str
+    github_created_at: datetime
+    github_updated_at: datetime
+
+
+@dataclass(frozen=True)
 class GitHubRepositorySnapshot:
     repository: GitHubRepositoryData
     contributors: tuple[GitHubContributorData, ...]
     commits: tuple[GitHubCommitData, ...]
+    issues: tuple[GitHubIssueData, ...] = ()
+    issue_comments: tuple[GitHubIssueCommentData, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -204,10 +248,24 @@ class GitHubRepositoryService:
             tuple(contributors.values()),
             synthetic_identities,
         )
+        issues = tuple(
+            self._transform_issue(payload)
+            for payload in self.client.iter_issues(owner, repository)
+            if self._is_real_issue(payload)
+        )
+        real_issue_numbers = {issue.number for issue in issues}
+        issue_comments = tuple(
+            comment
+            for payload in self.client.iter_issue_comments(owner, repository)
+            for comment in (self._transform_issue_comment(payload),)
+            if comment.issue_number in real_issue_numbers
+        )
         return GitHubRepositorySnapshot(
             repository=repository_data,
             contributors=contributors,
             commits=tuple(commits),
+            issues=issues,
+            issue_comments=issue_comments,
         )
 
     def _load_synthetic_identities(self, manifest):
@@ -420,6 +478,132 @@ class GitHubRepositoryService:
             contributor_username=contributor_username,
         )
 
+    def _is_real_issue(self, payload):
+        if not isinstance(payload, dict):
+            raise GitHubInvalidResponseError(
+                "GitHub returned an invalid issue entry."
+            )
+        return "pull_request" not in payload
+
+    def _transform_issue(self, payload):
+        author = self._transform_actor(payload.get("user"), "issue")
+        state = self._required_string(payload, "state", "issue")
+        if state not in {"open", "closed"}:
+            raise GitHubInvalidResponseError(
+                "GitHub issue data contains an invalid state."
+            )
+
+        locked = payload.get("locked")
+        if not isinstance(locked, bool):
+            raise GitHubInvalidResponseError(
+                "GitHub issue data contains an invalid locked value."
+            )
+
+        return GitHubIssueData(
+            github_id=self._nonnegative_integer(payload.get("id"), "issue id"),
+            node_id=self._nullable_string(payload.get("node_id"), "node_id"),
+            number=self._positive_integer(payload.get("number"), "issue number"),
+            title=self._required_string(payload, "title", "issue"),
+            body=self._nullable_string(payload.get("body"), "body"),
+            state=state,
+            state_reason=self._nullable_string(
+                payload.get("state_reason"), "state_reason"
+            ),
+            locked=locked,
+            author_login=author[0],
+            author_github_id=author[1],
+            author_type=author[2],
+            author_association=self._nullable_string(
+                payload.get("author_association"), "author_association"
+            ),
+            comments_count=self._nonnegative_integer(
+                payload.get("comments", 0), "comments"
+            ),
+            labels=self._json_list(payload.get("labels", []), "labels"),
+            assignees=self._json_list(payload.get("assignees", []), "assignees"),
+            milestone=self._nullable_json_object(
+                payload.get("milestone"), "milestone"
+            ),
+            reactions=self._nullable_json_object(
+                payload.get("reactions"), "reactions"
+            ),
+            github_url=self._required_string(payload, "html_url", "issue"),
+            github_created_at=self._parse_datetime(
+                payload.get("created_at"), "issue created_at"
+            ),
+            github_updated_at=self._parse_datetime(
+                payload.get("updated_at"), "issue updated_at"
+            ),
+            github_closed_at=self._parse_nullable_datetime(
+                payload.get("closed_at"), "issue closed_at"
+            ),
+        )
+
+    def _transform_issue_comment(self, payload):
+        if not isinstance(payload, dict):
+            raise GitHubInvalidResponseError(
+                "GitHub returned an invalid issue comment entry."
+            )
+        author = self._transform_actor(payload.get("user"), "issue comment")
+        issue_number = self._issue_number_from_url(payload.get("issue_url"))
+        return GitHubIssueCommentData(
+            issue_number=issue_number,
+            github_id=self._nonnegative_integer(
+                payload.get("id"), "issue comment id"
+            ),
+            node_id=self._nullable_string(payload.get("node_id"), "node_id"),
+            body=self._nullable_string(payload.get("body"), "body"),
+            author_login=author[0],
+            author_github_id=author[1],
+            author_type=author[2],
+            author_association=self._nullable_string(
+                payload.get("author_association"), "author_association"
+            ),
+            reactions=self._nullable_json_object(
+                payload.get("reactions"), "reactions"
+            ),
+            github_url=self._required_string(
+                payload, "html_url", "issue comment"
+            ),
+            github_created_at=self._parse_datetime(
+                payload.get("created_at"), "issue comment created_at"
+            ),
+            github_updated_at=self._parse_datetime(
+                payload.get("updated_at"), "issue comment updated_at"
+            ),
+        )
+
+    def _transform_actor(self, payload, context):
+        if payload is None:
+            return None, None, None
+        if not isinstance(payload, dict):
+            raise GitHubInvalidResponseError(
+                f"GitHub {context} data contains an invalid user."
+            )
+        github_id = payload.get("id")
+        if github_id is not None:
+            github_id = self._nonnegative_integer(
+                github_id, f"{context} author id"
+            )
+        return (
+            self._nullable_string(payload.get("login"), "author login"),
+            github_id,
+            self._nullable_string(payload.get("type"), "author type"),
+        )
+
+    def _issue_number_from_url(self, value):
+        if not isinstance(value, str) or not value:
+            raise GitHubInvalidResponseError(
+                "GitHub issue comment data does not contain a valid issue_url."
+            )
+        try:
+            issue_number = int(urlparse(value).path.rstrip("/").rsplit("/", 1)[-1])
+        except (TypeError, ValueError) as exc:
+            raise GitHubInvalidResponseError(
+                "GitHub issue comment data contains an invalid issue_url."
+            ) from exc
+        return self._positive_integer(issue_number, "issue number")
+
     def _required_string(self, payload, field, context):
         if not isinstance(payload, dict):
             raise GitHubInvalidResponseError(
@@ -438,7 +622,40 @@ class GitHubRepositoryService:
     def _nonnegative_integer(self, value, field):
         if not isinstance(value, int) or value < 0:
             raise GitHubInvalidResponseError(
-                f"GitHub commit data contains invalid {field}."
+                f"GitHub data contains invalid {field}."
+            )
+        return value
+
+    def _positive_integer(self, value, field):
+        value = self._nonnegative_integer(value, field)
+        if value == 0:
+            raise GitHubInvalidResponseError(
+                f"GitHub data contains invalid {field}."
+            )
+        return value
+
+    def _nullable_string(self, value, field):
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise GitHubInvalidResponseError(
+                f"GitHub data contains invalid {field}."
+            )
+        return value
+
+    def _json_list(self, value, field):
+        if not isinstance(value, list):
+            raise GitHubInvalidResponseError(
+                f"GitHub issue data contains invalid {field}."
+            )
+        return value
+
+    def _nullable_json_object(self, value, field):
+        if value is None:
+            return None
+        if not isinstance(value, dict):
+            raise GitHubInvalidResponseError(
+                f"GitHub data contains invalid {field}."
             )
         return value
 
@@ -456,6 +673,11 @@ class GitHubRepositoryService:
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         return parsed
+
+    def _parse_nullable_datetime(self, value, field):
+        if value is None:
+            return None
+        return self._parse_datetime(value, field)
 
 
 def validate_repository_academic_context(

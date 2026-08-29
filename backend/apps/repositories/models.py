@@ -132,3 +132,114 @@ class Commit(models.Model):
 
     def __str__(self):
         return f"{self.sha[:7]} - {self.author_name}"
+
+
+class Issue(models.Model):
+    class State(models.TextChoices):
+        OPEN = "open", "Open"
+        CLOSED = "closed", "Closed"
+
+    repository = models.ForeignKey(
+        Repository,
+        on_delete=models.CASCADE,
+        related_name="issues",
+    )
+    github_id = models.PositiveBigIntegerField()
+    node_id = models.CharField(max_length=255, null=True, blank=True)
+    number = models.PositiveIntegerField()
+    title = models.CharField(max_length=500)
+    body = models.TextField(null=True, blank=True)
+    state = models.CharField(max_length=20, choices=State.choices)
+    state_reason = models.CharField(max_length=50, null=True, blank=True)
+    locked = models.BooleanField(default=False)
+    author_login = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        db_index=True,
+    )
+    author_github_id = models.PositiveBigIntegerField(null=True, blank=True)
+    author_type = models.CharField(max_length=50, null=True, blank=True)
+    author_association = models.CharField(max_length=50, null=True, blank=True)
+    comments_count = models.PositiveIntegerField(default=0)
+    labels = models.JSONField(default=list)
+    assignees = models.JSONField(default=list)
+    milestone = models.JSONField(null=True, blank=True)
+    reactions = models.JSONField(null=True, blank=True)
+    github_url = models.URLField(max_length=500)
+    github_created_at = models.DateTimeField()
+    github_updated_at = models.DateTimeField()
+    github_closed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repository", "github_id"],
+                name="unique_issue_github_id_repository",
+            ),
+            models.UniqueConstraint(
+                fields=["repository", "number"],
+                name="unique_issue_number_repository",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["repository", "state", "github_created_at"],
+                name="issue_repo_state_created_idx",
+            ),
+            models.Index(
+                fields=["repository", "github_closed_at"],
+                name="issue_repo_closed_idx",
+            ),
+        ]
+        ordering = ["repository", "number"]
+
+    def __str__(self):
+        return f"{self.repository}#{self.number} - {self.title}"
+
+
+class IssueComment(models.Model):
+    issue = models.ForeignKey(
+        Issue,
+        on_delete=models.CASCADE,
+        related_name="comments",
+    )
+    github_id = models.PositiveBigIntegerField()
+    node_id = models.CharField(max_length=255, null=True, blank=True)
+    body = models.TextField(null=True, blank=True)
+    author_login = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        db_index=True,
+    )
+    author_github_id = models.PositiveBigIntegerField(null=True, blank=True)
+    author_type = models.CharField(max_length=50, null=True, blank=True)
+    author_association = models.CharField(max_length=50, null=True, blank=True)
+    reactions = models.JSONField(null=True, blank=True)
+    github_url = models.URLField(max_length=500)
+    github_created_at = models.DateTimeField()
+    github_updated_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["issue", "github_id"],
+                name="unique_comment_github_id_issue",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["issue", "github_created_at"],
+                name="comment_issue_created_idx",
+            ),
+        ]
+        ordering = ["issue", "github_created_at", "github_id"]
+
+    def __str__(self):
+        author = self.author_login or "unknown author"
+        return f"Comment {self.github_id} by {author} on {self.issue}"

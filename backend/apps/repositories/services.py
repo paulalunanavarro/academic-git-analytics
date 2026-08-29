@@ -4,7 +4,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import Commit, Contributor, Repository
+from .models import Commit, Contributor, Issue, IssueComment, Repository
 
 
 class RepositorySyncError(Exception):
@@ -19,6 +19,10 @@ class RepositorySyncResult:
     contributors_updated: int
     commits_created: int
     commits_existing: int
+    issues_created: int
+    issues_updated: int
+    issue_comments_created: int
+    issue_comments_updated: int
 
 
 class RepositorySyncService:
@@ -33,6 +37,12 @@ class RepositorySyncService:
         commits_created, commits_existing = self._upsert_commits(
             repository, contributors, snapshot.commits
         )
+        issues, issues_created, issues_updated = self._upsert_issues(
+            repository, snapshot.issues
+        )
+        issue_comments_created, issue_comments_updated = (
+            self._upsert_issue_comments(issues, snapshot.issue_comments)
+        )
 
         repository.last_sync = timezone.now()
         repository.save(update_fields=["last_sync", "updated_at"])
@@ -44,6 +54,10 @@ class RepositorySyncService:
             contributors_updated=updated_count,
             commits_created=commits_created,
             commits_existing=commits_existing,
+            issues_created=issues_created,
+            issues_updated=issues_updated,
+            issue_comments_created=issue_comments_created,
+            issue_comments_updated=issue_comments_updated,
         )
 
     def _upsert_repository(self, project, data):
@@ -156,6 +170,77 @@ class RepositorySyncService:
                 existing_count += 1
 
         return created_count, existing_count
+
+    def _upsert_issues(self, repository, issues):
+        by_number = {}
+        created_count = 0
+        updated_count = 0
+
+        for data in issues:
+            issue, created = Issue.objects.update_or_create(
+                repository=repository,
+                github_id=data.github_id,
+                defaults={
+                    "node_id": data.node_id,
+                    "number": data.number,
+                    "title": data.title,
+                    "body": data.body,
+                    "state": data.state,
+                    "state_reason": data.state_reason,
+                    "locked": data.locked,
+                    "author_login": data.author_login,
+                    "author_github_id": data.author_github_id,
+                    "author_type": data.author_type,
+                    "author_association": data.author_association,
+                    "comments_count": data.comments_count,
+                    "labels": data.labels,
+                    "assignees": data.assignees,
+                    "milestone": data.milestone,
+                    "reactions": data.reactions,
+                    "github_url": data.github_url,
+                    "github_created_at": data.github_created_at,
+                    "github_updated_at": data.github_updated_at,
+                    "github_closed_at": data.github_closed_at,
+                },
+            )
+            by_number[data.number] = issue
+            if created:
+                created_count += 1
+            else:
+                updated_count += 1
+
+        return by_number, created_count, updated_count
+
+    def _upsert_issue_comments(self, issues, comments):
+        created_count = 0
+        updated_count = 0
+
+        for data in comments:
+            issue = issues.get(data.issue_number)
+            if issue is None:
+                continue
+            _, created = IssueComment.objects.update_or_create(
+                issue=issue,
+                github_id=data.github_id,
+                defaults={
+                    "node_id": data.node_id,
+                    "body": data.body,
+                    "author_login": data.author_login,
+                    "author_github_id": data.author_github_id,
+                    "author_type": data.author_type,
+                    "author_association": data.author_association,
+                    "reactions": data.reactions,
+                    "github_url": data.github_url,
+                    "github_created_at": data.github_created_at,
+                    "github_updated_at": data.github_updated_at,
+                },
+            )
+            if created:
+                created_count += 1
+            else:
+                updated_count += 1
+
+        return created_count, updated_count
 
     def _contributor_key(self, contributor):
         if contributor.github_username:
