@@ -87,6 +87,32 @@ class GitHubClient:
             f"{self._repository_path(owner, repository)}/issues/comments"
         )
 
+    def iter_pull_requests(self, owner, repository):
+        yield from self._paginate(
+            f"{self._repository_path(owner, repository)}/pulls",
+            params={"state": "all"},
+        )
+
+    def get_pull_request(self, owner, repository, pull_number):
+        return self._get_json(
+            f"{self._repository_path(owner, repository)}/pulls/"
+            f"{quote(str(pull_number), safe='')}"
+        )
+
+    def iter_pull_request_reviews(self, owner, repository, pull_number):
+        yield from self._paginate(
+            f"{self._repository_path(owner, repository)}/pulls/"
+            f"{quote(str(pull_number), safe='')}/reviews"
+        )
+
+    def iter_pull_request_review_comments(
+        self, owner, repository, pull_number
+    ):
+        yield from self._paginate(
+            f"{self._repository_path(owner, repository)}/pulls/"
+            f"{quote(str(pull_number), safe='')}/comments"
+        )
+
     def get_commit(self, owner, repository, sha):
         path = f"{self._repository_path(owner, repository)}/commits/{quote(sha, safe='')}"
         response = self._request(self._url(path), params={"per_page": 100})

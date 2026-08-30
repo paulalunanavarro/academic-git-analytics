@@ -15,7 +15,7 @@ from apps.repositories.services import RepositorySyncError, RepositorySyncServic
 class Command(BaseCommand):
     help = (
         "Synchronize a GitHub repository, contributors, commits, issues, "
-        "and issue comments."
+        "issue comments, pull requests, and reviews."
     )
 
     def add_arguments(self, parser):
@@ -92,6 +92,20 @@ class Command(BaseCommand):
         self.stdout.write(
             f"Comentarios de Issues obtenidos: {len(snapshot.issue_comments)}\n"
         )
+        self.stdout.write(
+            f"Pull Requests obtenidos: {len(snapshot.pull_requests)}"
+        )
+        self.stdout.write(
+            "Comentarios de PR obtenidos: "
+            f"{len(snapshot.pull_request_comments)}"
+        )
+        self.stdout.write(
+            f"Reviews obtenidas: {len(snapshot.pull_request_reviews)}"
+        )
+        self.stdout.write(
+            "Comentarios de review obtenidos: "
+            f"{len(snapshot.pull_request_review_comments)}\n"
+        )
         self.stdout.write("Repository guardado: 1")
         self.stdout.write(
             f"Contributors creados: {result.contributors_created}"
@@ -110,6 +124,34 @@ class Command(BaseCommand):
         self.stdout.write(
             "Comentarios de Issues actualizados: "
             f"{result.issue_comments_updated}\n"
+        )
+        self.stdout.write(
+            f"Pull Requests creados: {result.pull_requests_created}"
+        )
+        self.stdout.write(
+            f"Pull Requests actualizados: {result.pull_requests_updated}"
+        )
+        self.stdout.write(
+            "Comentarios de PR creados: "
+            f"{result.pull_request_comments_created}"
+        )
+        self.stdout.write(
+            "Comentarios de PR actualizados: "
+            f"{result.pull_request_comments_updated}"
+        )
+        self.stdout.write(
+            f"Reviews creadas: {result.pull_request_reviews_created}"
+        )
+        self.stdout.write(
+            f"Reviews actualizadas: {result.pull_request_reviews_updated}"
+        )
+        self.stdout.write(
+            "Comentarios de review creados: "
+            f"{result.pull_request_review_comments_created}"
+        )
+        self.stdout.write(
+            "Comentarios de review actualizados: "
+            f"{result.pull_request_review_comments_updated}\n"
         )
         self.stdout.write(
             self.style.SUCCESS("Sincronización completada correctamente.")

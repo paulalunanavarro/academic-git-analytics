@@ -90,12 +90,128 @@ class GitHubIssueCommentData:
 
 
 @dataclass(frozen=True)
+class GitHubPullRequestData:
+    github_id: int
+    node_id: str | None
+    number: int
+    title: str
+    body: str | None
+    state: str
+    locked: bool
+    draft: bool
+    merged: bool
+    mergeable: bool | None
+    mergeable_state: str | None
+    rebaseable: bool | None
+    author_login: str | None
+    author_github_id: int | None
+    author_type: str | None
+    author_association: str | None
+    merged_by_login: str | None
+    merged_by_github_id: int | None
+    merge_commit_sha: str | None
+    head_ref: str
+    head_sha: str
+    head_repository_full_name: str | None
+    base_ref: str
+    base_sha: str
+    base_repository_full_name: str | None
+    commits_count: int
+    additions: int
+    deletions: int
+    changed_files: int
+    comments_count: int
+    review_comments_count: int
+    labels: list
+    assignees: list
+    requested_reviewers: list
+    requested_teams: list
+    milestone: dict | None
+    github_url: str
+    diff_url: str | None
+    patch_url: str | None
+    github_created_at: datetime
+    github_updated_at: datetime
+    github_closed_at: datetime | None
+    github_merged_at: datetime | None
+
+
+@dataclass(frozen=True)
+class GitHubPullRequestCommentData:
+    pull_request_number: int
+    github_id: int
+    node_id: str | None
+    body: str | None
+    author_login: str | None
+    author_github_id: int | None
+    author_type: str | None
+    author_association: str | None
+    reactions: dict | None
+    github_url: str
+    github_created_at: datetime
+    github_updated_at: datetime
+
+
+@dataclass(frozen=True)
+class GitHubPullRequestReviewData:
+    pull_request_number: int
+    github_id: int
+    node_id: str | None
+    author_login: str | None
+    author_github_id: int | None
+    author_type: str | None
+    author_association: str | None
+    body: str | None
+    state: str
+    commit_id: str | None
+    submitted_at: datetime | None
+    github_url: str | None
+
+
+@dataclass(frozen=True)
+class GitHubPullRequestReviewCommentData:
+    pull_request_number: int
+    review_github_id: int | None
+    github_id: int
+    node_id: str | None
+    body: str | None
+    author_login: str | None
+    author_github_id: int | None
+    author_type: str | None
+    author_association: str | None
+    commit_id: str | None
+    original_commit_id: str | None
+    path: str | None
+    diff_hunk: str | None
+    position: int | None
+    original_position: int | None
+    line: int | None
+    original_line: int | None
+    side: str | None
+    start_line: int | None
+    original_start_line: int | None
+    start_side: str | None
+    in_reply_to_github_id: int | None
+    subject_type: str | None
+    reactions: dict | None
+    github_url: str
+    github_created_at: datetime
+    github_updated_at: datetime
+
+
+@dataclass(frozen=True)
 class GitHubRepositorySnapshot:
     repository: GitHubRepositoryData
     contributors: tuple[GitHubContributorData, ...]
     commits: tuple[GitHubCommitData, ...]
     issues: tuple[GitHubIssueData, ...] = ()
     issue_comments: tuple[GitHubIssueCommentData, ...] = ()
+    pull_requests: tuple[GitHubPullRequestData, ...] = ()
+    pull_request_comments: tuple[GitHubPullRequestCommentData, ...] = ()
+    pull_request_reviews: tuple[GitHubPullRequestReviewData, ...] = ()
+    pull_request_review_comments: tuple[
+        GitHubPullRequestReviewCommentData, ...
+    ] = ()
 
 
 @dataclass(frozen=True)
@@ -248,17 +364,64 @@ class GitHubRepositoryService:
             tuple(contributors.values()),
             synthetic_identities,
         )
+        issue_payloads = tuple(self.client.iter_issues(owner, repository))
         issues = tuple(
             self._transform_issue(payload)
-            for payload in self.client.iter_issues(owner, repository)
+            for payload in issue_payloads
             if self._is_real_issue(payload)
         )
         real_issue_numbers = {issue.number for issue in issues}
+
+        pull_requests = []
+        pull_request_reviews = []
+        pull_request_review_comments = []
+        for summary in self.client.iter_pull_requests(owner, repository):
+            pull_number = self._positive_integer(
+                summary.get("number") if isinstance(summary, dict) else None,
+                "pull request number",
+            )
+            detail = self.client.get_pull_request(
+                owner, repository, pull_number
+            )
+            pull_request = self._transform_pull_request(detail)
+            if pull_request.number != pull_number:
+                raise GitHubInvalidResponseError(
+                    "GitHub pull request detail has an unexpected number."
+                )
+            pull_requests.append(pull_request)
+            pull_request_reviews.extend(
+                self._transform_pull_request_review(payload, pull_number)
+                for payload in self.client.iter_pull_request_reviews(
+                    owner, repository, pull_number
+                )
+            )
+            pull_request_review_comments.extend(
+                self._transform_pull_request_review_comment(
+                    payload, pull_number
+                )
+                for payload in self.client.iter_pull_request_review_comments(
+                    owner, repository, pull_number
+                )
+            )
+
+        pull_requests = tuple(pull_requests)
+        real_pull_request_numbers = {
+            pull_request.number for pull_request in pull_requests
+        }
+        conversation_payloads = tuple(
+            self.client.iter_issue_comments(owner, repository)
+        )
         issue_comments = tuple(
             comment
-            for payload in self.client.iter_issue_comments(owner, repository)
+            for payload in conversation_payloads
             for comment in (self._transform_issue_comment(payload),)
             if comment.issue_number in real_issue_numbers
+        )
+        pull_request_comments = tuple(
+            comment
+            for payload in conversation_payloads
+            for comment in (self._transform_pull_request_comment(payload),)
+            if comment.pull_request_number in real_pull_request_numbers
         )
         return GitHubRepositorySnapshot(
             repository=repository_data,
@@ -266,6 +429,12 @@ class GitHubRepositoryService:
             commits=tuple(commits),
             issues=issues,
             issue_comments=issue_comments,
+            pull_requests=pull_requests,
+            pull_request_comments=pull_request_comments,
+            pull_request_reviews=tuple(pull_request_reviews),
+            pull_request_review_comments=tuple(
+                pull_request_review_comments
+            ),
         )
 
     def _load_synthetic_identities(self, manifest):
@@ -573,6 +742,285 @@ class GitHubRepositoryService:
             ),
         )
 
+    def _transform_pull_request(self, payload):
+        if not isinstance(payload, dict):
+            raise GitHubInvalidResponseError(
+                "GitHub returned invalid pull request data."
+            )
+        author = self._transform_actor(payload.get("user"), "pull request")
+        merged_by = self._transform_actor(
+            payload.get("merged_by"), "pull request merger"
+        )
+        head = self._transform_pull_request_branch(payload.get("head"), "head")
+        base = self._transform_pull_request_branch(payload.get("base"), "base")
+
+        return GitHubPullRequestData(
+            github_id=self._nonnegative_integer(
+                payload.get("id"), "pull request id"
+            ),
+            node_id=self._nullable_string(payload.get("node_id"), "node_id"),
+            number=self._positive_integer(
+                payload.get("number"), "pull request number"
+            ),
+            title=self._required_string(payload, "title", "pull request"),
+            body=self._nullable_string(payload.get("body"), "body"),
+            state=self._required_string(payload, "state", "pull request"),
+            locked=self._required_bool(payload.get("locked"), "locked"),
+            draft=self._required_bool(payload.get("draft"), "draft"),
+            merged=self._required_bool(payload.get("merged"), "merged"),
+            mergeable=self._nullable_bool(
+                payload.get("mergeable"), "mergeable"
+            ),
+            mergeable_state=self._nullable_string(
+                payload.get("mergeable_state"), "mergeable_state"
+            ),
+            rebaseable=self._nullable_bool(
+                payload.get("rebaseable"), "rebaseable"
+            ),
+            author_login=author[0],
+            author_github_id=author[1],
+            author_type=author[2],
+            author_association=self._nullable_string(
+                payload.get("author_association"), "author_association"
+            ),
+            merged_by_login=merged_by[0],
+            merged_by_github_id=merged_by[1],
+            merge_commit_sha=self._nullable_string(
+                payload.get("merge_commit_sha"), "merge_commit_sha"
+            ),
+            head_ref=head[0],
+            head_sha=head[1],
+            head_repository_full_name=head[2],
+            base_ref=base[0],
+            base_sha=base[1],
+            base_repository_full_name=base[2],
+            commits_count=self._nonnegative_integer(
+                payload.get("commits"), "pull request commits"
+            ),
+            additions=self._nonnegative_integer(
+                payload.get("additions"), "pull request additions"
+            ),
+            deletions=self._nonnegative_integer(
+                payload.get("deletions"), "pull request deletions"
+            ),
+            changed_files=self._nonnegative_integer(
+                payload.get("changed_files"), "pull request changed_files"
+            ),
+            comments_count=self._nonnegative_integer(
+                payload.get("comments"), "pull request comments"
+            ),
+            review_comments_count=self._nonnegative_integer(
+                payload.get("review_comments"),
+                "pull request review_comments",
+            ),
+            labels=self._json_list(payload.get("labels", []), "labels"),
+            assignees=self._json_list(
+                payload.get("assignees", []), "assignees"
+            ),
+            requested_reviewers=self._json_list(
+                payload.get("requested_reviewers", []),
+                "requested_reviewers",
+            ),
+            requested_teams=self._json_list(
+                payload.get("requested_teams", []), "requested_teams"
+            ),
+            milestone=self._nullable_json_object(
+                payload.get("milestone"), "milestone"
+            ),
+            github_url=self._required_string(
+                payload, "html_url", "pull request"
+            ),
+            diff_url=self._nullable_string(payload.get("diff_url"), "diff_url"),
+            patch_url=self._nullable_string(
+                payload.get("patch_url"), "patch_url"
+            ),
+            github_created_at=self._parse_datetime(
+                payload.get("created_at"), "pull request created_at"
+            ),
+            github_updated_at=self._parse_datetime(
+                payload.get("updated_at"), "pull request updated_at"
+            ),
+            github_closed_at=self._parse_nullable_datetime(
+                payload.get("closed_at"), "pull request closed_at"
+            ),
+            github_merged_at=self._parse_nullable_datetime(
+                payload.get("merged_at"), "pull request merged_at"
+            ),
+        )
+
+    def _transform_pull_request_comment(self, payload):
+        if not isinstance(payload, dict):
+            raise GitHubInvalidResponseError(
+                "GitHub returned an invalid pull request comment entry."
+            )
+        author = self._transform_actor(
+            payload.get("user"), "pull request comment"
+        )
+        return GitHubPullRequestCommentData(
+            pull_request_number=self._issue_number_from_url(
+                payload.get("issue_url")
+            ),
+            github_id=self._nonnegative_integer(
+                payload.get("id"), "pull request comment id"
+            ),
+            node_id=self._nullable_string(payload.get("node_id"), "node_id"),
+            body=self._nullable_string(payload.get("body"), "body"),
+            author_login=author[0],
+            author_github_id=author[1],
+            author_type=author[2],
+            author_association=self._nullable_string(
+                payload.get("author_association"), "author_association"
+            ),
+            reactions=self._nullable_json_object(
+                payload.get("reactions"), "reactions"
+            ),
+            github_url=self._required_string(
+                payload, "html_url", "pull request comment"
+            ),
+            github_created_at=self._parse_datetime(
+                payload.get("created_at"), "pull request comment created_at"
+            ),
+            github_updated_at=self._parse_datetime(
+                payload.get("updated_at"), "pull request comment updated_at"
+            ),
+        )
+
+    def _transform_pull_request_review(self, payload, pull_number):
+        if not isinstance(payload, dict):
+            raise GitHubInvalidResponseError(
+                "GitHub returned an invalid pull request review entry."
+            )
+        author = self._transform_actor(
+            payload.get("user"), "pull request review"
+        )
+        return GitHubPullRequestReviewData(
+            pull_request_number=pull_number,
+            github_id=self._nonnegative_integer(
+                payload.get("id"), "pull request review id"
+            ),
+            node_id=self._nullable_string(payload.get("node_id"), "node_id"),
+            author_login=author[0],
+            author_github_id=author[1],
+            author_type=author[2],
+            author_association=self._nullable_string(
+                payload.get("author_association"), "author_association"
+            ),
+            body=self._nullable_string(payload.get("body"), "body"),
+            state=self._required_string(
+                payload, "state", "pull request review"
+            ),
+            commit_id=self._nullable_string(
+                payload.get("commit_id"), "commit_id"
+            ),
+            submitted_at=self._parse_nullable_datetime(
+                payload.get("submitted_at"), "review submitted_at"
+            ),
+            github_url=self._nullable_string(
+                payload.get("html_url"), "html_url"
+            ),
+        )
+
+    def _transform_pull_request_review_comment(self, payload, pull_number):
+        if not isinstance(payload, dict):
+            raise GitHubInvalidResponseError(
+                "GitHub returned an invalid pull request review comment entry."
+            )
+        author = self._transform_actor(
+            payload.get("user"), "pull request review comment"
+        )
+        return GitHubPullRequestReviewCommentData(
+            pull_request_number=pull_number,
+            review_github_id=self._nullable_nonnegative_integer(
+                payload.get("pull_request_review_id"),
+                "pull request review id",
+            ),
+            github_id=self._nonnegative_integer(
+                payload.get("id"), "pull request review comment id"
+            ),
+            node_id=self._nullable_string(payload.get("node_id"), "node_id"),
+            body=self._nullable_string(payload.get("body"), "body"),
+            author_login=author[0],
+            author_github_id=author[1],
+            author_type=author[2],
+            author_association=self._nullable_string(
+                payload.get("author_association"), "author_association"
+            ),
+            commit_id=self._nullable_string(
+                payload.get("commit_id"), "commit_id"
+            ),
+            original_commit_id=self._nullable_string(
+                payload.get("original_commit_id"), "original_commit_id"
+            ),
+            path=self._nullable_string(payload.get("path"), "path"),
+            diff_hunk=self._nullable_string(
+                payload.get("diff_hunk"), "diff_hunk"
+            ),
+            position=self._nullable_nonnegative_integer(
+                payload.get("position"), "position"
+            ),
+            original_position=self._nullable_nonnegative_integer(
+                payload.get("original_position"), "original_position"
+            ),
+            line=self._nullable_nonnegative_integer(
+                payload.get("line"), "line"
+            ),
+            original_line=self._nullable_nonnegative_integer(
+                payload.get("original_line"), "original_line"
+            ),
+            side=self._nullable_string(payload.get("side"), "side"),
+            start_line=self._nullable_nonnegative_integer(
+                payload.get("start_line"), "start_line"
+            ),
+            original_start_line=self._nullable_nonnegative_integer(
+                payload.get("original_start_line"), "original_start_line"
+            ),
+            start_side=self._nullable_string(
+                payload.get("start_side"), "start_side"
+            ),
+            in_reply_to_github_id=self._nullable_nonnegative_integer(
+                payload.get("in_reply_to_id"), "in_reply_to_id"
+            ),
+            subject_type=self._nullable_string(
+                payload.get("subject_type"), "subject_type"
+            ),
+            reactions=self._nullable_json_object(
+                payload.get("reactions"), "reactions"
+            ),
+            github_url=self._required_string(
+                payload, "html_url", "pull request review comment"
+            ),
+            github_created_at=self._parse_datetime(
+                payload.get("created_at"),
+                "pull request review comment created_at",
+            ),
+            github_updated_at=self._parse_datetime(
+                payload.get("updated_at"),
+                "pull request review comment updated_at",
+            ),
+        )
+
+    def _transform_pull_request_branch(self, payload, branch_name):
+        if not isinstance(payload, dict):
+            raise GitHubInvalidResponseError(
+                f"GitHub pull request data contains invalid {branch_name}."
+            )
+        repository = payload.get("repo")
+        repository_full_name = None
+        if repository is not None:
+            if not isinstance(repository, dict):
+                raise GitHubInvalidResponseError(
+                    f"GitHub pull request data contains invalid {branch_name} repo."
+                )
+            repository_full_name = self._nullable_string(
+                repository.get("full_name"),
+                f"{branch_name} repository full_name",
+            )
+        return (
+            self._required_string(payload, "ref", f"pull request {branch_name}"),
+            self._required_string(payload, "sha", f"pull request {branch_name}"),
+            repository_full_name,
+        )
+
     def _transform_actor(self, payload, context):
         if payload is None:
             return None, None, None
@@ -620,11 +1068,28 @@ class GitHubRepositoryService:
         return value if isinstance(value, str) else ""
 
     def _nonnegative_integer(self, value, field):
-        if not isinstance(value, int) or value < 0:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             raise GitHubInvalidResponseError(
                 f"GitHub data contains invalid {field}."
             )
         return value
+
+    def _nullable_nonnegative_integer(self, value, field):
+        if value is None:
+            return None
+        return self._nonnegative_integer(value, field)
+
+    def _required_bool(self, value, field):
+        if not isinstance(value, bool):
+            raise GitHubInvalidResponseError(
+                f"GitHub data contains invalid {field}."
+            )
+        return value
+
+    def _nullable_bool(self, value, field):
+        if value is None:
+            return None
+        return self._required_bool(value, field)
 
     def _positive_integer(self, value, field):
         value = self._nonnegative_integer(value, field)

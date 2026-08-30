@@ -4,7 +4,17 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import Commit, Contributor, Issue, IssueComment, Repository
+from .models import (
+    Commit,
+    Contributor,
+    Issue,
+    IssueComment,
+    PullRequest,
+    PullRequestComment,
+    PullRequestReview,
+    PullRequestReviewComment,
+    Repository,
+)
 
 
 class RepositorySyncError(Exception):
@@ -23,6 +33,14 @@ class RepositorySyncResult:
     issues_updated: int
     issue_comments_created: int
     issue_comments_updated: int
+    pull_requests_created: int
+    pull_requests_updated: int
+    pull_request_comments_created: int
+    pull_request_comments_updated: int
+    pull_request_reviews_created: int
+    pull_request_reviews_updated: int
+    pull_request_review_comments_created: int
+    pull_request_review_comments_updated: int
 
 
 class RepositorySyncService:
@@ -43,6 +61,27 @@ class RepositorySyncService:
         issue_comments_created, issue_comments_updated = (
             self._upsert_issue_comments(issues, snapshot.issue_comments)
         )
+        pull_requests, pull_requests_created, pull_requests_updated = (
+            self._upsert_pull_requests(repository, snapshot.pull_requests)
+        )
+        pull_request_comments_created, pull_request_comments_updated = (
+            self._upsert_pull_request_comments(
+                pull_requests, snapshot.pull_request_comments
+            )
+        )
+        reviews, pull_request_reviews_created, pull_request_reviews_updated = (
+            self._upsert_pull_request_reviews(
+                pull_requests, snapshot.pull_request_reviews
+            )
+        )
+        (
+            pull_request_review_comments_created,
+            pull_request_review_comments_updated,
+        ) = self._upsert_pull_request_review_comments(
+            pull_requests,
+            reviews,
+            snapshot.pull_request_review_comments,
+        )
 
         repository.last_sync = timezone.now()
         repository.save(update_fields=["last_sync", "updated_at"])
@@ -58,6 +97,18 @@ class RepositorySyncService:
             issues_updated=issues_updated,
             issue_comments_created=issue_comments_created,
             issue_comments_updated=issue_comments_updated,
+            pull_requests_created=pull_requests_created,
+            pull_requests_updated=pull_requests_updated,
+            pull_request_comments_created=pull_request_comments_created,
+            pull_request_comments_updated=pull_request_comments_updated,
+            pull_request_reviews_created=pull_request_reviews_created,
+            pull_request_reviews_updated=pull_request_reviews_updated,
+            pull_request_review_comments_created=(
+                pull_request_review_comments_created
+            ),
+            pull_request_review_comments_updated=(
+                pull_request_review_comments_updated
+            ),
         )
 
     def _upsert_repository(self, project, data):
@@ -229,6 +280,192 @@ class RepositorySyncService:
                     "author_github_id": data.author_github_id,
                     "author_type": data.author_type,
                     "author_association": data.author_association,
+                    "reactions": data.reactions,
+                    "github_url": data.github_url,
+                    "github_created_at": data.github_created_at,
+                    "github_updated_at": data.github_updated_at,
+                },
+            )
+            if created:
+                created_count += 1
+            else:
+                updated_count += 1
+
+        return created_count, updated_count
+
+    def _upsert_pull_requests(self, repository, pull_requests):
+        by_number = {}
+        created_count = 0
+        updated_count = 0
+
+        for data in pull_requests:
+            pull_request, created = PullRequest.objects.update_or_create(
+                repository=repository,
+                github_id=data.github_id,
+                defaults={
+                    "node_id": data.node_id,
+                    "number": data.number,
+                    "title": data.title,
+                    "body": data.body,
+                    "state": data.state,
+                    "locked": data.locked,
+                    "draft": data.draft,
+                    "merged": data.merged,
+                    "mergeable": data.mergeable,
+                    "mergeable_state": data.mergeable_state,
+                    "rebaseable": data.rebaseable,
+                    "author_login": data.author_login,
+                    "author_github_id": data.author_github_id,
+                    "author_type": data.author_type,
+                    "author_association": data.author_association,
+                    "merged_by_login": data.merged_by_login,
+                    "merged_by_github_id": data.merged_by_github_id,
+                    "merge_commit_sha": data.merge_commit_sha,
+                    "head_ref": data.head_ref,
+                    "head_sha": data.head_sha,
+                    "head_repository_full_name": (
+                        data.head_repository_full_name
+                    ),
+                    "base_ref": data.base_ref,
+                    "base_sha": data.base_sha,
+                    "base_repository_full_name": (
+                        data.base_repository_full_name
+                    ),
+                    "commits_count": data.commits_count,
+                    "additions": data.additions,
+                    "deletions": data.deletions,
+                    "changed_files": data.changed_files,
+                    "comments_count": data.comments_count,
+                    "review_comments_count": data.review_comments_count,
+                    "labels": data.labels,
+                    "assignees": data.assignees,
+                    "requested_reviewers": data.requested_reviewers,
+                    "requested_teams": data.requested_teams,
+                    "milestone": data.milestone,
+                    "github_url": data.github_url,
+                    "diff_url": data.diff_url,
+                    "patch_url": data.patch_url,
+                    "github_created_at": data.github_created_at,
+                    "github_updated_at": data.github_updated_at,
+                    "github_closed_at": data.github_closed_at,
+                    "github_merged_at": data.github_merged_at,
+                },
+            )
+            by_number[data.number] = pull_request
+            if created:
+                created_count += 1
+            else:
+                updated_count += 1
+
+        return by_number, created_count, updated_count
+
+    def _upsert_pull_request_comments(self, pull_requests, comments):
+        created_count = 0
+        updated_count = 0
+
+        for data in comments:
+            pull_request = pull_requests.get(data.pull_request_number)
+            if pull_request is None:
+                continue
+            _, created = PullRequestComment.objects.update_or_create(
+                pull_request=pull_request,
+                github_id=data.github_id,
+                defaults={
+                    "node_id": data.node_id,
+                    "body": data.body,
+                    "author_login": data.author_login,
+                    "author_github_id": data.author_github_id,
+                    "author_type": data.author_type,
+                    "author_association": data.author_association,
+                    "reactions": data.reactions,
+                    "github_url": data.github_url,
+                    "github_created_at": data.github_created_at,
+                    "github_updated_at": data.github_updated_at,
+                },
+            )
+            if created:
+                created_count += 1
+            else:
+                updated_count += 1
+
+        return created_count, updated_count
+
+    def _upsert_pull_request_reviews(self, pull_requests, reviews):
+        by_identity = {}
+        created_count = 0
+        updated_count = 0
+
+        for data in reviews:
+            pull_request = pull_requests.get(data.pull_request_number)
+            if pull_request is None:
+                continue
+            review, created = PullRequestReview.objects.update_or_create(
+                pull_request=pull_request,
+                github_id=data.github_id,
+                defaults={
+                    "node_id": data.node_id,
+                    "author_login": data.author_login,
+                    "author_github_id": data.author_github_id,
+                    "author_type": data.author_type,
+                    "author_association": data.author_association,
+                    "body": data.body,
+                    "state": data.state,
+                    "commit_id": data.commit_id,
+                    "submitted_at": data.submitted_at,
+                    "github_url": data.github_url,
+                },
+            )
+            by_identity[(data.pull_request_number, data.github_id)] = review
+            if created:
+                created_count += 1
+            else:
+                updated_count += 1
+
+        return by_identity, created_count, updated_count
+
+    def _upsert_pull_request_review_comments(
+        self, pull_requests, reviews, comments
+    ):
+        created_count = 0
+        updated_count = 0
+
+        for data in comments:
+            pull_request = pull_requests.get(data.pull_request_number)
+            if pull_request is None:
+                continue
+            review = None
+            if data.review_github_id is not None:
+                review = reviews.get(
+                    (data.pull_request_number, data.review_github_id)
+                )
+            _, created = PullRequestReviewComment.objects.update_or_create(
+                pull_request=pull_request,
+                github_id=data.github_id,
+                defaults={
+                    "review": review,
+                    "review_github_id": data.review_github_id,
+                    "node_id": data.node_id,
+                    "body": data.body,
+                    "author_login": data.author_login,
+                    "author_github_id": data.author_github_id,
+                    "author_type": data.author_type,
+                    "author_association": data.author_association,
+                    "commit_id": data.commit_id,
+                    "original_commit_id": data.original_commit_id,
+                    "path": data.path,
+                    "diff_hunk": data.diff_hunk,
+                    "position": data.position,
+                    "original_position": data.original_position,
+                    "line": data.line,
+                    "original_line": data.original_line,
+                    "side": data.side,
+                    "start_line": data.start_line,
+                    "original_start_line": data.original_start_line,
+                    "start_side": data.start_side,
+                    "in_reply_to_github_id": (
+                        data.in_reply_to_github_id
+                    ),
+                    "subject_type": data.subject_type,
                     "reactions": data.reactions,
                     "github_url": data.github_url,
                     "github_created_at": data.github_created_at,

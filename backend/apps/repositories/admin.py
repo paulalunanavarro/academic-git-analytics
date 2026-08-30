@@ -3,7 +3,17 @@ from django.contrib import admin
 from apps.projects.models import Project
 from apps.users.admin_mixins import ProfessorScopedAdminMixin
 
-from .models import Commit, Contributor, Issue, IssueComment, Repository
+from .models import (
+    Commit,
+    Contributor,
+    Issue,
+    IssueComment,
+    PullRequest,
+    PullRequestComment,
+    PullRequestReview,
+    PullRequestReviewComment,
+    Repository,
+)
 
 
 @admin.register(Repository)
@@ -190,5 +200,171 @@ class IssueCommentAdmin(ProfessorScopedAdminMixin, admin.ModelAdmin):
                 request,
                 Issue.objects.all(),
                 "repository__project__subject__professors",
+            )
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+@admin.register(PullRequest)
+class PullRequestAdmin(ProfessorScopedAdminMixin, admin.ModelAdmin):
+    professor_lookup = "repository__project__subject__professors"
+    list_display = (
+        "repository",
+        "number",
+        "title",
+        "state",
+        "draft",
+        "merged",
+        "author_login",
+        "additions",
+        "deletions",
+        "changed_files",
+        "github_created_at",
+        "github_merged_at",
+    )
+    search_fields = (
+        "title",
+        "body",
+        "author_login",
+        "repository__name",
+        "repository__owner",
+    )
+    list_filter = (
+        ("repository", admin.RelatedOnlyFieldListFilter),
+        "state",
+        "draft",
+        "merged",
+        "github_created_at",
+        "github_merged_at",
+    )
+    ordering = ("repository", "number")
+    date_hierarchy = "github_created_at"
+    list_select_related = ("repository",)
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "repository":
+            kwargs["queryset"] = self.scope_related_queryset(
+                request,
+                Repository.objects.all(),
+                "project__subject__professors",
+            )
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+@admin.register(PullRequestComment)
+class PullRequestCommentAdmin(ProfessorScopedAdminMixin, admin.ModelAdmin):
+    professor_lookup = "pull_request__repository__project__subject__professors"
+    list_display = (
+        "pull_request",
+        "author_login",
+        "github_created_at",
+        "body_excerpt",
+    )
+    search_fields = (
+        "body",
+        "author_login",
+        "pull_request__title",
+        "pull_request__repository__name",
+    )
+    list_filter = (
+        ("pull_request__repository", admin.RelatedOnlyFieldListFilter),
+        "github_created_at",
+    )
+    ordering = ("-github_created_at",)
+    date_hierarchy = "github_created_at"
+    list_select_related = ("pull_request", "pull_request__repository")
+
+    @admin.display(description="Body")
+    def body_excerpt(self, obj):
+        return (obj.body or "")[:80]
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "pull_request":
+            kwargs["queryset"] = self.scope_related_queryset(
+                request,
+                PullRequest.objects.all(),
+                "repository__project__subject__professors",
+            )
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+@admin.register(PullRequestReview)
+class PullRequestReviewAdmin(ProfessorScopedAdminMixin, admin.ModelAdmin):
+    professor_lookup = "pull_request__repository__project__subject__professors"
+    list_display = (
+        "pull_request",
+        "author_login",
+        "state",
+        "submitted_at",
+    )
+    search_fields = (
+        "body",
+        "author_login",
+        "pull_request__title",
+        "pull_request__repository__name",
+    )
+    list_filter = (
+        ("pull_request__repository", admin.RelatedOnlyFieldListFilter),
+        "state",
+        "submitted_at",
+    )
+    ordering = ("-submitted_at",)
+    date_hierarchy = "submitted_at"
+    list_select_related = ("pull_request", "pull_request__repository")
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "pull_request":
+            kwargs["queryset"] = self.scope_related_queryset(
+                request,
+                PullRequest.objects.all(),
+                "repository__project__subject__professors",
+            )
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+@admin.register(PullRequestReviewComment)
+class PullRequestReviewCommentAdmin(
+    ProfessorScopedAdminMixin, admin.ModelAdmin
+):
+    professor_lookup = "pull_request__repository__project__subject__professors"
+    list_display = (
+        "pull_request",
+        "review",
+        "author_login",
+        "path",
+        "line",
+        "github_created_at",
+    )
+    search_fields = (
+        "body",
+        "author_login",
+        "path",
+        "pull_request__title",
+        "pull_request__repository__name",
+    )
+    list_filter = (
+        ("pull_request__repository", admin.RelatedOnlyFieldListFilter),
+        "side",
+        "github_created_at",
+    )
+    ordering = ("-github_created_at",)
+    date_hierarchy = "github_created_at"
+    list_select_related = (
+        "pull_request",
+        "pull_request__repository",
+        "review",
+    )
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "pull_request":
+            kwargs["queryset"] = self.scope_related_queryset(
+                request,
+                PullRequest.objects.all(),
+                "repository__project__subject__professors",
+            )
+        elif db_field.name == "review":
+            kwargs["queryset"] = self.scope_related_queryset(
+                request,
+                PullRequestReview.objects.all(),
+                "pull_request__repository__project__subject__professors",
             )
         return super().formfield_for_foreignkey(db_field, request, **kwargs)

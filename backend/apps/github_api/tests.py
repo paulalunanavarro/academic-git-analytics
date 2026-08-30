@@ -211,6 +211,20 @@ class FakeGitHubClient:
     def iter_issue_comments(self, owner, repository):
         return iter(())
 
+    def iter_pull_requests(self, owner, repository):
+        return iter(())
+
+    def get_pull_request(self, owner, repository, pull_number):
+        raise AssertionError("No pull request detail was expected.")
+
+    def iter_pull_request_reviews(self, owner, repository, pull_number):
+        return iter(())
+
+    def iter_pull_request_review_comments(
+        self, owner, repository, pull_number
+    ):
+        return iter(())
+
     def get_commit(self, owner, repository, sha):
         return {
             "sha": sha,

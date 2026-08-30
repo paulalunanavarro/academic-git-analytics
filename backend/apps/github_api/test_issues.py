@@ -157,6 +157,20 @@ class IssuePayloadGitHubClient:
     def iter_issue_comments(self, owner, repository):
         return iter(self.comments)
 
+    def iter_pull_requests(self, owner, repository):
+        return iter(())
+
+    def get_pull_request(self, owner, repository, pull_number):
+        raise AssertionError("No pull request detail was expected.")
+
+    def iter_pull_request_reviews(self, owner, repository, pull_number):
+        return iter(())
+
+    def iter_pull_request_review_comments(
+        self, owner, repository, pull_number
+    ):
+        return iter(())
+
 
 class GitHubIssueNormalizationTests(SimpleTestCase):
     def test_pull_requests_and_their_comments_are_excluded(self):

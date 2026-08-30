@@ -243,3 +243,265 @@ class IssueComment(models.Model):
     def __str__(self):
         author = self.author_login or "unknown author"
         return f"Comment {self.github_id} by {author} on {self.issue}"
+
+
+class PullRequest(models.Model):
+    repository = models.ForeignKey(
+        Repository,
+        on_delete=models.CASCADE,
+        related_name="pull_requests",
+    )
+    github_id = models.PositiveBigIntegerField()
+    node_id = models.CharField(max_length=255, null=True, blank=True)
+    number = models.PositiveIntegerField()
+    title = models.CharField(max_length=500)
+    body = models.TextField(null=True, blank=True)
+    state = models.CharField(max_length=50)
+    locked = models.BooleanField(default=False)
+    draft = models.BooleanField(default=False)
+    merged = models.BooleanField(default=False)
+    mergeable = models.BooleanField(null=True, blank=True)
+    mergeable_state = models.CharField(max_length=50, null=True, blank=True)
+    rebaseable = models.BooleanField(null=True, blank=True)
+    author_login = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        db_index=True,
+    )
+    author_github_id = models.PositiveBigIntegerField(null=True, blank=True)
+    author_type = models.CharField(max_length=50, null=True, blank=True)
+    author_association = models.CharField(max_length=50, null=True, blank=True)
+    merged_by_login = models.CharField(max_length=255, null=True, blank=True)
+    merged_by_github_id = models.PositiveBigIntegerField(null=True, blank=True)
+    merge_commit_sha = models.CharField(max_length=64, null=True, blank=True)
+    head_ref = models.CharField(max_length=255)
+    head_sha = models.CharField(max_length=64)
+    head_repository_full_name = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+    )
+    base_ref = models.CharField(max_length=255)
+    base_sha = models.CharField(max_length=64)
+    base_repository_full_name = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+    )
+    commits_count = models.PositiveIntegerField(default=0)
+    additions = models.PositiveIntegerField(default=0)
+    deletions = models.PositiveIntegerField(default=0)
+    changed_files = models.PositiveIntegerField(default=0)
+    comments_count = models.PositiveIntegerField(default=0)
+    review_comments_count = models.PositiveIntegerField(default=0)
+    labels = models.JSONField(default=list)
+    assignees = models.JSONField(default=list)
+    requested_reviewers = models.JSONField(default=list)
+    requested_teams = models.JSONField(default=list)
+    milestone = models.JSONField(null=True, blank=True)
+    github_url = models.URLField(max_length=500)
+    diff_url = models.URLField(max_length=500, null=True, blank=True)
+    patch_url = models.URLField(max_length=500, null=True, blank=True)
+    github_created_at = models.DateTimeField()
+    github_updated_at = models.DateTimeField()
+    github_closed_at = models.DateTimeField(null=True, blank=True)
+    github_merged_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repository", "github_id"],
+                name="unique_pr_github_id_repository",
+            ),
+            models.UniqueConstraint(
+                fields=["repository", "number"],
+                name="unique_pr_number_repository",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["repository", "state", "github_created_at"],
+                name="pr_repo_state_created_idx",
+            ),
+            models.Index(
+                fields=["repository", "merged", "github_merged_at"],
+                name="pr_repo_merged_at_idx",
+            ),
+            models.Index(
+                fields=["repository", "github_closed_at"],
+                name="pr_repo_closed_idx",
+            ),
+        ]
+        ordering = ["repository", "number"]
+
+    def __str__(self):
+        return f"{self.repository}#{self.number} - {self.title}"
+
+
+class PullRequestComment(models.Model):
+    pull_request = models.ForeignKey(
+        PullRequest,
+        on_delete=models.CASCADE,
+        related_name="conversation_comments",
+    )
+    github_id = models.PositiveBigIntegerField()
+    node_id = models.CharField(max_length=255, null=True, blank=True)
+    body = models.TextField(null=True, blank=True)
+    author_login = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        db_index=True,
+    )
+    author_github_id = models.PositiveBigIntegerField(null=True, blank=True)
+    author_type = models.CharField(max_length=50, null=True, blank=True)
+    author_association = models.CharField(max_length=50, null=True, blank=True)
+    reactions = models.JSONField(null=True, blank=True)
+    github_url = models.URLField(max_length=500)
+    github_created_at = models.DateTimeField()
+    github_updated_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["pull_request", "github_id"],
+                name="unique_pr_comment_github_id",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["pull_request", "github_created_at"],
+                name="pr_comment_created_idx",
+            ),
+        ]
+        ordering = ["pull_request", "github_created_at", "github_id"]
+
+    def __str__(self):
+        return f"Conversation comment {self.github_id} on {self.pull_request}"
+
+
+class PullRequestReview(models.Model):
+    pull_request = models.ForeignKey(
+        PullRequest,
+        on_delete=models.CASCADE,
+        related_name="reviews",
+    )
+    github_id = models.PositiveBigIntegerField()
+    node_id = models.CharField(max_length=255, null=True, blank=True)
+    author_login = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        db_index=True,
+    )
+    author_github_id = models.PositiveBigIntegerField(null=True, blank=True)
+    author_type = models.CharField(max_length=50, null=True, blank=True)
+    author_association = models.CharField(max_length=50, null=True, blank=True)
+    body = models.TextField(null=True, blank=True)
+    state = models.CharField(max_length=50)
+    commit_id = models.CharField(max_length=64, null=True, blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    github_url = models.URLField(max_length=500, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["pull_request", "github_id"],
+                name="unique_pr_review_github_id",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["pull_request", "state", "submitted_at"],
+                name="pr_review_state_submitted_idx",
+            ),
+        ]
+        ordering = ["pull_request", "submitted_at", "github_id"]
+
+    def __str__(self):
+        author = self.author_login or "unknown author"
+        return f"{self.state} review by {author} on {self.pull_request}"
+
+
+class PullRequestReviewComment(models.Model):
+    pull_request = models.ForeignKey(
+        PullRequest,
+        on_delete=models.CASCADE,
+        related_name="review_comments",
+    )
+    review = models.ForeignKey(
+        PullRequestReview,
+        on_delete=models.SET_NULL,
+        related_name="comments",
+        null=True,
+        blank=True,
+    )
+    review_github_id = models.PositiveBigIntegerField(null=True, blank=True)
+    github_id = models.PositiveBigIntegerField()
+    node_id = models.CharField(max_length=255, null=True, blank=True)
+    body = models.TextField(null=True, blank=True)
+    author_login = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        db_index=True,
+    )
+    author_github_id = models.PositiveBigIntegerField(null=True, blank=True)
+    author_type = models.CharField(max_length=50, null=True, blank=True)
+    author_association = models.CharField(max_length=50, null=True, blank=True)
+    commit_id = models.CharField(max_length=64, null=True, blank=True)
+    original_commit_id = models.CharField(max_length=64, null=True, blank=True)
+    path = models.CharField(max_length=500, null=True, blank=True)
+    diff_hunk = models.TextField(null=True, blank=True)
+    position = models.PositiveIntegerField(null=True, blank=True)
+    original_position = models.PositiveIntegerField(null=True, blank=True)
+    line = models.PositiveIntegerField(null=True, blank=True)
+    original_line = models.PositiveIntegerField(null=True, blank=True)
+    side = models.CharField(max_length=20, null=True, blank=True)
+    start_line = models.PositiveIntegerField(null=True, blank=True)
+    original_start_line = models.PositiveIntegerField(null=True, blank=True)
+    start_side = models.CharField(max_length=20, null=True, blank=True)
+    in_reply_to_github_id = models.PositiveBigIntegerField(null=True, blank=True)
+    subject_type = models.CharField(max_length=50, null=True, blank=True)
+    reactions = models.JSONField(null=True, blank=True)
+    github_url = models.URLField(max_length=500)
+    github_created_at = models.DateTimeField()
+    github_updated_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["pull_request", "github_id"],
+                name="unique_pr_review_comment_id",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["pull_request", "github_created_at"],
+                name="pr_review_comment_created_idx",
+            ),
+        ]
+        ordering = ["pull_request", "github_created_at", "github_id"]
+
+    def clean(self):
+        super().clean()
+        if (
+            self.review_id
+            and self.pull_request_id
+            and self.review.pull_request_id != self.pull_request_id
+        ):
+            raise ValidationError(
+                {"review": "The review must belong to the comment pull request."}
+            )
+
+    def __str__(self):
+        return f"Review comment {self.github_id} on {self.pull_request}"
