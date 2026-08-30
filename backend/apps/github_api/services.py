@@ -200,6 +200,16 @@ class GitHubPullRequestReviewCommentData:
 
 
 @dataclass(frozen=True)
+class GitHubBranchData:
+    name: str
+    head_sha: str
+    head_commit_url: str | None
+    protected: bool
+    protection: dict | None
+    protection_url: str | None
+
+
+@dataclass(frozen=True)
 class GitHubRepositorySnapshot:
     repository: GitHubRepositoryData
     contributors: tuple[GitHubContributorData, ...]
@@ -212,6 +222,7 @@ class GitHubRepositorySnapshot:
     pull_request_review_comments: tuple[
         GitHubPullRequestReviewCommentData, ...
     ] = ()
+    branches: tuple[GitHubBranchData, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -423,6 +434,10 @@ class GitHubRepositoryService:
             for comment in (self._transform_pull_request_comment(payload),)
             if comment.pull_request_number in real_pull_request_numbers
         )
+        branches = tuple(
+            self._transform_branch(payload)
+            for payload in self.client.iter_branches(owner, repository)
+        )
         return GitHubRepositorySnapshot(
             repository=repository_data,
             contributors=contributors,
@@ -435,6 +450,7 @@ class GitHubRepositoryService:
             pull_request_review_comments=tuple(
                 pull_request_review_comments
             ),
+            branches=branches,
         )
 
     def _load_synthetic_identities(self, manifest):
@@ -1019,6 +1035,33 @@ class GitHubRepositoryService:
             self._required_string(payload, "ref", f"pull request {branch_name}"),
             self._required_string(payload, "sha", f"pull request {branch_name}"),
             repository_full_name,
+        )
+
+    def _transform_branch(self, payload):
+        if not isinstance(payload, dict):
+            raise GitHubInvalidResponseError(
+                "GitHub returned an invalid branch entry."
+            )
+        commit = payload.get("commit")
+        if not isinstance(commit, dict):
+            raise GitHubInvalidResponseError(
+                "GitHub branch data does not contain valid commit metadata."
+            )
+        return GitHubBranchData(
+            name=self._required_string(payload, "name", "branch"),
+            head_sha=self._required_string(commit, "sha", "branch commit"),
+            head_commit_url=self._nullable_string(
+                commit.get("url"), "branch commit url"
+            ),
+            protected=self._required_bool(
+                payload.get("protected"), "branch protected"
+            ),
+            protection=self._nullable_json_object(
+                payload.get("protection"), "branch protection"
+            ),
+            protection_url=self._nullable_string(
+                payload.get("protection_url"), "branch protection_url"
+            ),
         )
 
     def _transform_actor(self, payload, context):

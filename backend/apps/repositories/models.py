@@ -505,3 +505,38 @@ class PullRequestReviewComment(models.Model):
 
     def __str__(self):
         return f"Review comment {self.github_id} on {self.pull_request}"
+
+
+class Branch(models.Model):
+    repository = models.ForeignKey(
+        Repository,
+        on_delete=models.CASCADE,
+        related_name="branches",
+    )
+    name = models.CharField(max_length=255)
+    head_sha = models.CharField(max_length=64)
+    head_commit_url = models.URLField(max_length=500, null=True, blank=True)
+    protected = models.BooleanField(default=False)
+    is_default = models.BooleanField(default=False)
+    protection = models.JSONField(null=True, blank=True)
+    protection_url = models.URLField(max_length=500, null=True, blank=True)
+    last_synced_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repository", "name"],
+                name="unique_branch_name_repository",
+            ),
+            models.UniqueConstraint(
+                fields=["repository"],
+                condition=models.Q(is_default=True),
+                name="unique_default_branch_repository",
+            ),
+        ]
+        ordering = ["repository", "name"]
+
+    def __str__(self):
+        return f"{self.repository}:{self.name}"

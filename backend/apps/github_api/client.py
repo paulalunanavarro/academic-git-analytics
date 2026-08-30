@@ -113,6 +113,11 @@ class GitHubClient:
             f"{quote(str(pull_number), safe='')}/comments"
         )
 
+    def iter_branches(self, owner, repository):
+        yield from self._paginate(
+            f"{self._repository_path(owner, repository)}/branches"
+        )
+
     def get_commit(self, owner, repository, sha):
         path = f"{self._repository_path(owner, repository)}/commits/{quote(sha, safe='')}"
         response = self._request(self._url(path), params={"per_page": 100})

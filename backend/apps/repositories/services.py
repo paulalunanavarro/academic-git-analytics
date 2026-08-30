@@ -5,6 +5,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from .models import (
+    Branch,
     Commit,
     Contributor,
     Issue,
@@ -41,11 +42,14 @@ class RepositorySyncResult:
     pull_request_reviews_updated: int
     pull_request_review_comments_created: int
     pull_request_review_comments_updated: int
+    branches_created: int
+    branches_updated: int
 
 
 class RepositorySyncService:
     @transaction.atomic
     def persist(self, project, snapshot):
+        synced_at = timezone.now()
         repository, repository_created = self._upsert_repository(
             project, snapshot.repository
         )
@@ -82,8 +86,13 @@ class RepositorySyncService:
             reviews,
             snapshot.pull_request_review_comments,
         )
+        branches_created, branches_updated = self._upsert_branches(
+            repository,
+            snapshot.branches,
+            synced_at,
+        )
 
-        repository.last_sync = timezone.now()
+        repository.last_sync = synced_at
         repository.save(update_fields=["last_sync", "updated_at"])
 
         return RepositorySyncResult(
@@ -109,6 +118,8 @@ class RepositorySyncService:
             pull_request_review_comments_updated=(
                 pull_request_review_comments_updated
             ),
+            branches_created=branches_created,
+            branches_updated=branches_updated,
         )
 
     def _upsert_repository(self, project, data):
@@ -470,6 +481,38 @@ class RepositorySyncService:
                     "github_url": data.github_url,
                     "github_created_at": data.github_created_at,
                     "github_updated_at": data.github_updated_at,
+                },
+            )
+            if created:
+                created_count += 1
+            else:
+                updated_count += 1
+
+        return created_count, updated_count
+
+    def _upsert_branches(self, repository, branches, synced_at):
+        Branch.objects.filter(
+            repository=repository,
+            is_default=True,
+        ).exclude(name=repository.default_branch).update(
+            is_default=False,
+            updated_at=synced_at,
+        )
+
+        created_count = 0
+        updated_count = 0
+        for data in branches:
+            _, created = Branch.objects.update_or_create(
+                repository=repository,
+                name=data.name,
+                defaults={
+                    "head_sha": data.head_sha,
+                    "head_commit_url": data.head_commit_url,
+                    "protected": data.protected,
+                    "is_default": data.name == repository.default_branch,
+                    "protection": data.protection,
+                    "protection_url": data.protection_url,
+                    "last_synced_at": synced_at,
                 },
             )
             if created:

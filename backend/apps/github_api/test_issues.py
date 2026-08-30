@@ -171,6 +171,9 @@ class IssuePayloadGitHubClient:
     ):
         return iter(())
 
+    def iter_branches(self, owner, repository):
+        return iter(())
+
 
 class GitHubIssueNormalizationTests(SimpleTestCase):
     def test_pull_requests_and_their_comments_are_excluded(self):

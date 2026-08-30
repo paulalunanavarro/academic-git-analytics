@@ -15,7 +15,7 @@ from apps.repositories.services import RepositorySyncError, RepositorySyncServic
 class Command(BaseCommand):
     help = (
         "Synchronize a GitHub repository, contributors, commits, issues, "
-        "issue comments, pull requests, and reviews."
+        "issue comments, pull requests, reviews, and branches."
     )
 
     def add_arguments(self, parser):
@@ -106,6 +106,7 @@ class Command(BaseCommand):
             "Comentarios de review obtenidos: "
             f"{len(snapshot.pull_request_review_comments)}\n"
         )
+        self.stdout.write(f"Branches obtenidas: {len(snapshot.branches)}\n")
         self.stdout.write("Repository guardado: 1")
         self.stdout.write(
             f"Contributors creados: {result.contributors_created}"
@@ -153,6 +154,8 @@ class Command(BaseCommand):
             "Comentarios de review actualizados: "
             f"{result.pull_request_review_comments_updated}\n"
         )
+        self.stdout.write(f"Branches creadas: {result.branches_created}")
+        self.stdout.write(f"Branches actualizadas: {result.branches_updated}\n")
         self.stdout.write(
             self.style.SUCCESS("Sincronización completada correctamente.")
         )

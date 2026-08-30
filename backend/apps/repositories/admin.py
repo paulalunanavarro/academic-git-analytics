@@ -4,6 +4,7 @@ from apps.projects.models import Project
 from apps.users.admin_mixins import ProfessorScopedAdminMixin
 
 from .models import (
+    Branch,
     Commit,
     Contributor,
     Issue,
@@ -366,5 +367,40 @@ class PullRequestReviewCommentAdmin(
                 request,
                 PullRequestReview.objects.all(),
                 "pull_request__repository__project__subject__professors",
+            )
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+@admin.register(Branch)
+class BranchAdmin(ProfessorScopedAdminMixin, admin.ModelAdmin):
+    professor_lookup = "repository__project__subject__professors"
+    list_display = (
+        "repository",
+        "name",
+        "is_default",
+        "protected",
+        "head_sha",
+        "last_synced_at",
+    )
+    search_fields = (
+        "name",
+        "head_sha",
+        "repository__name",
+        "repository__owner",
+    )
+    list_filter = (
+        ("repository", admin.RelatedOnlyFieldListFilter),
+        "protected",
+        "is_default",
+    )
+    ordering = ("repository", "name")
+    list_select_related = ("repository",)
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "repository":
+            kwargs["queryset"] = self.scope_related_queryset(
+                request,
+                Repository.objects.all(),
+                "project__subject__professors",
             )
         return super().formfield_for_foreignkey(db_field, request, **kwargs)

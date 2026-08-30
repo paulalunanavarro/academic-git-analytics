@@ -277,6 +277,9 @@ class PullRequestGitHubClient:
     ):
         return iter(self.review_comments.get(pull_number, ()))
 
+    def iter_branches(self, owner, repository):
+        return iter(())
+
 
 class GitHubPullRequestNormalizationTests(SimpleTestCase):
     def test_open_closed_merged_and_draft_states_are_preserved(self):

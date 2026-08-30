@@ -225,6 +225,9 @@ class FakeGitHubClient:
     ):
         return iter(())
 
+    def iter_branches(self, owner, repository):
+        return iter(())
+
     def get_commit(self, owner, repository, sha):
         return {
             "sha": sha,
