@@ -153,6 +153,18 @@ class BranchGitHubClient:
     def iter_branches(self, owner, repository):
         return iter(self.branches)
 
+    def iter_workflows(self, owner, repository):
+        return iter(())
+
+    def iter_workflow_runs(self, owner, repository):
+        return iter(())
+
+    def iter_workflow_jobs(self, owner, repository, run_id):
+        return iter(())
+
+    def iter_workflow_artifacts(self, owner, repository):
+        return iter(())
+
 
 class GitHubBranchNormalizationTests(SimpleTestCase):
     def test_preserves_protected_unprotected_slash_and_protection_data(self):

@@ -540,3 +540,243 @@ class Branch(models.Model):
 
     def __str__(self):
         return f"{self.repository}:{self.name}"
+
+
+class Workflow(models.Model):
+    repository = models.ForeignKey(
+        Repository,
+        on_delete=models.CASCADE,
+        related_name="workflows",
+    )
+    github_id = models.PositiveBigIntegerField()
+    node_id = models.CharField(max_length=255, null=True, blank=True)
+    name = models.CharField(max_length=255)
+    path = models.CharField(max_length=500)
+    state = models.CharField(max_length=100)
+    github_url = models.URLField(max_length=500)
+    html_url = models.URLField(max_length=500, null=True, blank=True)
+    badge_url = models.URLField(max_length=500, null=True, blank=True)
+    github_created_at = models.DateTimeField()
+    github_updated_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repository", "github_id"],
+                name="unique_workflow_github_id_repo",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["repository", "state"],
+                name="workflow_repo_state_idx",
+            ),
+        ]
+        ordering = ["repository", "name", "github_id"]
+
+    def __str__(self):
+        return f"{self.repository} - {self.name}"
+
+
+class WorkflowRun(models.Model):
+    repository = models.ForeignKey(
+        Repository,
+        on_delete=models.CASCADE,
+        related_name="workflow_runs",
+    )
+    workflow = models.ForeignKey(
+        Workflow,
+        on_delete=models.SET_NULL,
+        related_name="runs",
+        null=True,
+        blank=True,
+    )
+    github_id = models.PositiveBigIntegerField()
+    node_id = models.CharField(max_length=255, null=True, blank=True)
+    name = models.CharField(max_length=255, null=True, blank=True)
+    display_title = models.CharField(max_length=500)
+    run_number = models.PositiveIntegerField()
+    run_attempt = models.PositiveIntegerField()
+    event = models.CharField(max_length=100)
+    status = models.CharField(max_length=100)
+    conclusion = models.CharField(max_length=100, null=True, blank=True)
+    workflow_github_id = models.PositiveBigIntegerField()
+    check_suite_id = models.PositiveBigIntegerField(null=True, blank=True)
+    check_suite_node_id = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+    )
+    head_branch = models.CharField(max_length=255, null=True, blank=True)
+    head_sha = models.CharField(max_length=64)
+    actor_login = models.CharField(max_length=255, null=True, blank=True)
+    actor_github_id = models.PositiveBigIntegerField(null=True, blank=True)
+    triggering_actor_login = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+    )
+    triggering_actor_github_id = models.PositiveBigIntegerField(
+        null=True,
+        blank=True,
+    )
+    github_created_at = models.DateTimeField()
+    github_updated_at = models.DateTimeField()
+    run_started_at = models.DateTimeField(null=True, blank=True)
+    github_url = models.URLField(max_length=500)
+    html_url = models.URLField(max_length=500)
+    jobs_url = models.URLField(max_length=500)
+    logs_url = models.URLField(max_length=500)
+    artifacts_url = models.URLField(max_length=500)
+    cancel_url = models.URLField(max_length=500)
+    rerun_url = models.URLField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repository", "github_id"],
+                name="unique_run_github_id_repository",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["repository", "status", "github_created_at"],
+                name="run_repo_status_created_idx",
+            ),
+            models.Index(
+                fields=["workflow", "run_number"],
+                name="run_workflow_number_idx",
+            ),
+        ]
+        ordering = ["repository", "-github_created_at", "github_id"]
+
+    def clean(self):
+        super().clean()
+        if (
+            self.workflow_id
+            and self.repository_id
+            and self.workflow.repository_id != self.repository_id
+        ):
+            raise ValidationError(
+                {"workflow": "The workflow must belong to the run repository."}
+            )
+
+    def __str__(self):
+        return f"{self.repository} run #{self.run_number}"
+
+
+class WorkflowJob(models.Model):
+    workflow_run = models.ForeignKey(
+        WorkflowRun,
+        on_delete=models.CASCADE,
+        related_name="jobs",
+    )
+    github_id = models.PositiveBigIntegerField()
+    node_id = models.CharField(max_length=255, null=True, blank=True)
+    name = models.CharField(max_length=255)
+    status = models.CharField(max_length=100)
+    conclusion = models.CharField(max_length=100, null=True, blank=True)
+    head_sha = models.CharField(max_length=64)
+    runner_id = models.PositiveBigIntegerField(null=True, blank=True)
+    runner_name = models.CharField(max_length=255, null=True, blank=True)
+    runner_group_id = models.PositiveBigIntegerField(null=True, blank=True)
+    runner_group_name = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+    )
+    labels = models.JSONField(default=list)
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    github_url = models.URLField(max_length=500)
+    html_url = models.URLField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workflow_run", "github_id"],
+                name="unique_job_github_id_run",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["workflow_run", "status", "started_at"],
+                name="job_run_status_started_idx",
+            ),
+        ]
+        ordering = ["workflow_run", "started_at", "github_id"]
+
+    def __str__(self):
+        return f"{self.workflow_run} - {self.name}"
+
+
+class WorkflowStep(models.Model):
+    workflow_job = models.ForeignKey(
+        WorkflowJob,
+        on_delete=models.CASCADE,
+        related_name="steps",
+    )
+    number = models.PositiveIntegerField()
+    name = models.CharField(max_length=500)
+    status = models.CharField(max_length=100)
+    conclusion = models.CharField(max_length=100, null=True, blank=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workflow_job", "number"],
+                name="unique_step_number_job",
+            ),
+        ]
+        ordering = ["workflow_job", "number"]
+
+    def __str__(self):
+        return f"{self.workflow_job} step {self.number}: {self.name}"
+
+
+class WorkflowArtifact(models.Model):
+    workflow_run = models.ForeignKey(
+        WorkflowRun,
+        on_delete=models.CASCADE,
+        related_name="artifacts",
+    )
+    github_id = models.PositiveBigIntegerField()
+    node_id = models.CharField(max_length=255, null=True, blank=True)
+    name = models.CharField(max_length=255)
+    size_in_bytes = models.PositiveBigIntegerField()
+    expired = models.BooleanField(default=False)
+    digest = models.CharField(max_length=255, null=True, blank=True)
+    archive_download_url = models.URLField(max_length=500)
+    github_created_at = models.DateTimeField()
+    github_updated_at = models.DateTimeField()
+    expires_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workflow_run", "github_id"],
+                name="unique_artifact_github_id_run",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["workflow_run", "expired", "github_created_at"],
+                name="artifact_run_expired_idx",
+            ),
+        ]
+        ordering = ["workflow_run", "github_created_at", "github_id"]
+
+    def __str__(self):
+        return f"{self.workflow_run} artifact {self.name}"

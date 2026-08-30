@@ -210,6 +210,98 @@ class GitHubBranchData:
 
 
 @dataclass(frozen=True)
+class GitHubWorkflowData:
+    github_id: int
+    node_id: str | None
+    name: str
+    path: str
+    state: str
+    github_url: str
+    html_url: str | None
+    badge_url: str | None
+    github_created_at: datetime
+    github_updated_at: datetime
+
+
+@dataclass(frozen=True)
+class GitHubWorkflowRunData:
+    github_id: int
+    node_id: str | None
+    name: str | None
+    display_title: str
+    run_number: int
+    run_attempt: int
+    event: str
+    status: str
+    conclusion: str | None
+    workflow_github_id: int
+    check_suite_id: int | None
+    check_suite_node_id: str | None
+    head_branch: str | None
+    head_sha: str
+    actor_login: str | None
+    actor_github_id: int | None
+    triggering_actor_login: str | None
+    triggering_actor_github_id: int | None
+    github_created_at: datetime
+    github_updated_at: datetime
+    run_started_at: datetime | None
+    github_url: str
+    html_url: str
+    jobs_url: str
+    logs_url: str
+    artifacts_url: str
+    cancel_url: str
+    rerun_url: str
+
+
+@dataclass(frozen=True)
+class GitHubWorkflowStepData:
+    number: int
+    name: str
+    status: str
+    conclusion: str | None
+    started_at: datetime | None
+    completed_at: datetime | None
+
+
+@dataclass(frozen=True)
+class GitHubWorkflowJobData:
+    workflow_run_github_id: int
+    github_id: int
+    node_id: str | None
+    name: str
+    status: str
+    conclusion: str | None
+    head_sha: str
+    runner_id: int | None
+    runner_name: str | None
+    runner_group_id: int | None
+    runner_group_name: str | None
+    labels: list
+    started_at: datetime | None
+    completed_at: datetime | None
+    github_url: str
+    html_url: str
+    steps: tuple[GitHubWorkflowStepData, ...]
+
+
+@dataclass(frozen=True)
+class GitHubWorkflowArtifactData:
+    workflow_run_github_id: int
+    github_id: int
+    node_id: str | None
+    name: str
+    size_in_bytes: int
+    expired: bool
+    digest: str | None
+    archive_download_url: str
+    github_created_at: datetime
+    github_updated_at: datetime
+    expires_at: datetime | None
+
+
+@dataclass(frozen=True)
 class GitHubRepositorySnapshot:
     repository: GitHubRepositoryData
     contributors: tuple[GitHubContributorData, ...]
@@ -223,6 +315,10 @@ class GitHubRepositorySnapshot:
         GitHubPullRequestReviewCommentData, ...
     ] = ()
     branches: tuple[GitHubBranchData, ...] = ()
+    workflows: tuple[GitHubWorkflowData, ...] = ()
+    workflow_runs: tuple[GitHubWorkflowRunData, ...] = ()
+    workflow_jobs: tuple[GitHubWorkflowJobData, ...] = ()
+    workflow_artifacts: tuple[GitHubWorkflowArtifactData, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -438,6 +534,30 @@ class GitHubRepositoryService:
             self._transform_branch(payload)
             for payload in self.client.iter_branches(owner, repository)
         )
+        workflows = tuple(
+            self._transform_workflow(payload)
+            for payload in self.client.iter_workflows(owner, repository)
+        )
+        workflow_runs = tuple(
+            self._transform_workflow_run(payload)
+            for payload in self.client.iter_workflow_runs(owner, repository)
+        )
+        workflow_jobs = tuple(
+            self._transform_workflow_job(payload, run.github_id)
+            for run in workflow_runs
+            for payload in self.client.iter_workflow_jobs(
+                owner,
+                repository,
+                run.github_id,
+            )
+        )
+        workflow_artifacts = tuple(
+            self._transform_workflow_artifact(payload)
+            for payload in self.client.iter_workflow_artifacts(
+                owner,
+                repository,
+            )
+        )
         return GitHubRepositorySnapshot(
             repository=repository_data,
             contributors=contributors,
@@ -451,6 +571,10 @@ class GitHubRepositoryService:
                 pull_request_review_comments
             ),
             branches=branches,
+            workflows=workflows,
+            workflow_runs=workflow_runs,
+            workflow_jobs=workflow_jobs,
+            workflow_artifacts=workflow_artifacts,
         )
 
     def _load_synthetic_identities(self, manifest):
@@ -1061,6 +1185,256 @@ class GitHubRepositoryService:
             ),
             protection_url=self._nullable_string(
                 payload.get("protection_url"), "branch protection_url"
+            ),
+        )
+
+    def _transform_workflow(self, payload):
+        if not isinstance(payload, dict):
+            raise GitHubInvalidResponseError(
+                "GitHub returned an invalid workflow entry."
+            )
+        return GitHubWorkflowData(
+            github_id=self._positive_integer(
+                payload.get("id"), "workflow id"
+            ),
+            node_id=self._nullable_string(
+                payload.get("node_id"), "workflow node_id"
+            ),
+            name=self._required_string(payload, "name", "workflow"),
+            path=self._required_string(payload, "path", "workflow"),
+            state=self._required_string(payload, "state", "workflow"),
+            github_url=self._required_string(payload, "url", "workflow"),
+            html_url=self._nullable_string(
+                payload.get("html_url"), "workflow html_url"
+            ),
+            badge_url=self._nullable_string(
+                payload.get("badge_url"), "workflow badge_url"
+            ),
+            github_created_at=self._parse_datetime(
+                payload.get("created_at"), "workflow created_at"
+            ),
+            github_updated_at=self._parse_datetime(
+                payload.get("updated_at"), "workflow updated_at"
+            ),
+        )
+
+    def _transform_workflow_run(self, payload):
+        if not isinstance(payload, dict):
+            raise GitHubInvalidResponseError(
+                "GitHub returned an invalid workflow run entry."
+            )
+        actor_login, actor_github_id, _ = self._transform_actor(
+            payload.get("actor"), "workflow run actor"
+        )
+        triggering_login, triggering_github_id, _ = self._transform_actor(
+            payload.get("triggering_actor"),
+            "workflow run triggering actor",
+        )
+        return GitHubWorkflowRunData(
+            github_id=self._positive_integer(
+                payload.get("id"), "workflow run id"
+            ),
+            node_id=self._nullable_string(
+                payload.get("node_id"), "workflow run node_id"
+            ),
+            name=self._nullable_string(
+                payload.get("name"), "workflow run name"
+            ),
+            display_title=self._required_string(
+                payload, "display_title", "workflow run"
+            ),
+            run_number=self._positive_integer(
+                payload.get("run_number"), "workflow run number"
+            ),
+            run_attempt=self._positive_integer(
+                payload.get("run_attempt"), "workflow run attempt"
+            ),
+            event=self._required_string(payload, "event", "workflow run"),
+            status=self._required_string(payload, "status", "workflow run"),
+            conclusion=self._nullable_string(
+                payload.get("conclusion"), "workflow run conclusion"
+            ),
+            workflow_github_id=self._positive_integer(
+                payload.get("workflow_id"), "workflow run workflow_id"
+            ),
+            check_suite_id=self._nullable_nonnegative_integer(
+                payload.get("check_suite_id"),
+                "workflow run check_suite_id",
+            ),
+            check_suite_node_id=self._nullable_string(
+                payload.get("check_suite_node_id"),
+                "workflow run check_suite_node_id",
+            ),
+            head_branch=self._nullable_string(
+                payload.get("head_branch"), "workflow run head_branch"
+            ),
+            head_sha=self._required_string(payload, "head_sha", "workflow run"),
+            actor_login=actor_login,
+            actor_github_id=actor_github_id,
+            triggering_actor_login=triggering_login,
+            triggering_actor_github_id=triggering_github_id,
+            github_created_at=self._parse_datetime(
+                payload.get("created_at"), "workflow run created_at"
+            ),
+            github_updated_at=self._parse_datetime(
+                payload.get("updated_at"), "workflow run updated_at"
+            ),
+            run_started_at=self._parse_nullable_datetime(
+                payload.get("run_started_at"),
+                "workflow run run_started_at",
+            ),
+            github_url=self._required_string(payload, "url", "workflow run"),
+            html_url=self._required_string(
+                payload, "html_url", "workflow run"
+            ),
+            jobs_url=self._required_string(
+                payload, "jobs_url", "workflow run"
+            ),
+            logs_url=self._required_string(
+                payload, "logs_url", "workflow run"
+            ),
+            artifacts_url=self._required_string(
+                payload, "artifacts_url", "workflow run"
+            ),
+            cancel_url=self._required_string(
+                payload, "cancel_url", "workflow run"
+            ),
+            rerun_url=self._required_string(
+                payload, "rerun_url", "workflow run"
+            ),
+        )
+
+    def _transform_workflow_job(self, payload, run_github_id):
+        if not isinstance(payload, dict):
+            raise GitHubInvalidResponseError(
+                "GitHub returned an invalid workflow job entry."
+            )
+        steps_payload = payload.get("steps")
+        if steps_payload is None:
+            steps_payload = []
+        if not isinstance(steps_payload, list):
+            raise GitHubInvalidResponseError(
+                "GitHub workflow job data contains invalid steps."
+            )
+        return GitHubWorkflowJobData(
+            workflow_run_github_id=run_github_id,
+            github_id=self._positive_integer(
+                payload.get("id"), "workflow job id"
+            ),
+            node_id=self._nullable_string(
+                payload.get("node_id"), "workflow job node_id"
+            ),
+            name=self._required_string(payload, "name", "workflow job"),
+            status=self._required_string(payload, "status", "workflow job"),
+            conclusion=self._nullable_string(
+                payload.get("conclusion"), "workflow job conclusion"
+            ),
+            head_sha=self._required_string(
+                payload, "head_sha", "workflow job"
+            ),
+            runner_id=self._nullable_nonnegative_integer(
+                payload.get("runner_id"), "workflow job runner_id"
+            ),
+            runner_name=self._nullable_string(
+                payload.get("runner_name"), "workflow job runner_name"
+            ),
+            runner_group_id=self._nullable_nonnegative_integer(
+                payload.get("runner_group_id"),
+                "workflow job runner_group_id",
+            ),
+            runner_group_name=self._nullable_string(
+                payload.get("runner_group_name"),
+                "workflow job runner_group_name",
+            ),
+            labels=self._json_list(
+                payload.get("labels", []), "workflow job labels"
+            ),
+            started_at=self._parse_nullable_datetime(
+                payload.get("started_at"), "workflow job started_at"
+            ),
+            completed_at=self._parse_nullable_datetime(
+                payload.get("completed_at"), "workflow job completed_at"
+            ),
+            github_url=self._required_string(payload, "url", "workflow job"),
+            html_url=self._required_string(
+                payload, "html_url", "workflow job"
+            ),
+            steps=tuple(
+                self._transform_workflow_step(step)
+                for step in steps_payload
+            ),
+        )
+
+    def _transform_workflow_step(self, payload):
+        if not isinstance(payload, dict):
+            raise GitHubInvalidResponseError(
+                "GitHub returned an invalid workflow step entry."
+            )
+        return GitHubWorkflowStepData(
+            number=self._positive_integer(
+                payload.get("number"), "workflow step number"
+            ),
+            name=self._required_string(payload, "name", "workflow step"),
+            status=self._required_string(payload, "status", "workflow step"),
+            conclusion=self._nullable_string(
+                payload.get("conclusion"), "workflow step conclusion"
+            ),
+            started_at=self._parse_nullable_datetime(
+                payload.get("started_at"), "workflow step started_at"
+            ),
+            completed_at=self._parse_nullable_datetime(
+                payload.get("completed_at"), "workflow step completed_at"
+            ),
+        )
+
+    def _transform_workflow_artifact(self, payload):
+        if not isinstance(payload, dict):
+            raise GitHubInvalidResponseError(
+                "GitHub returned an invalid workflow artifact entry."
+            )
+        workflow_run = payload.get("workflow_run")
+        if not isinstance(workflow_run, dict):
+            raise GitHubInvalidResponseError(
+                "GitHub workflow artifact data does not contain a valid run."
+            )
+        return GitHubWorkflowArtifactData(
+            workflow_run_github_id=self._positive_integer(
+                workflow_run.get("id"),
+                "workflow artifact run id",
+            ),
+            github_id=self._positive_integer(
+                payload.get("id"), "workflow artifact id"
+            ),
+            node_id=self._nullable_string(
+                payload.get("node_id"), "workflow artifact node_id"
+            ),
+            name=self._required_string(payload, "name", "workflow artifact"),
+            size_in_bytes=self._nonnegative_integer(
+                payload.get("size_in_bytes"),
+                "workflow artifact size_in_bytes",
+            ),
+            expired=self._required_bool(
+                payload.get("expired"), "workflow artifact expired"
+            ),
+            digest=self._nullable_string(
+                payload.get("digest"), "workflow artifact digest"
+            ),
+            archive_download_url=self._required_string(
+                payload,
+                "archive_download_url",
+                "workflow artifact",
+            ),
+            github_created_at=self._parse_datetime(
+                payload.get("created_at"),
+                "workflow artifact created_at",
+            ),
+            github_updated_at=self._parse_datetime(
+                payload.get("updated_at"),
+                "workflow artifact updated_at",
+            ),
+            expires_at=self._parse_nullable_datetime(
+                payload.get("expires_at"),
+                "workflow artifact expires_at",
             ),
         )
 

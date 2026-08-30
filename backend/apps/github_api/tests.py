@@ -228,6 +228,18 @@ class FakeGitHubClient:
     def iter_branches(self, owner, repository):
         return iter(())
 
+    def iter_workflows(self, owner, repository):
+        return iter(())
+
+    def iter_workflow_runs(self, owner, repository):
+        return iter(())
+
+    def iter_workflow_jobs(self, owner, repository, run_id):
+        return iter(())
+
+    def iter_workflow_artifacts(self, owner, repository):
+        return iter(())
+
     def get_commit(self, owner, repository, sha):
         return {
             "sha": sha,

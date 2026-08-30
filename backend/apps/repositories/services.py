@@ -15,6 +15,11 @@ from .models import (
     PullRequestReview,
     PullRequestReviewComment,
     Repository,
+    Workflow,
+    WorkflowArtifact,
+    WorkflowJob,
+    WorkflowRun,
+    WorkflowStep,
 )
 
 
@@ -44,6 +49,16 @@ class RepositorySyncResult:
     pull_request_review_comments_updated: int
     branches_created: int
     branches_updated: int
+    workflows_created: int
+    workflows_updated: int
+    workflow_runs_created: int
+    workflow_runs_updated: int
+    workflow_jobs_created: int
+    workflow_jobs_updated: int
+    workflow_steps_created: int
+    workflow_steps_updated: int
+    workflow_artifacts_created: int
+    workflow_artifacts_updated: int
 
 
 class RepositorySyncService:
@@ -91,6 +106,33 @@ class RepositorySyncService:
             snapshot.branches,
             synced_at,
         )
+        workflows, workflows_created, workflows_updated = (
+            self._upsert_workflows(repository, snapshot.workflows)
+        )
+        workflow_runs, workflow_runs_created, workflow_runs_updated = (
+            self._upsert_workflow_runs(
+                repository,
+                workflows,
+                snapshot.workflow_runs,
+            )
+        )
+        (
+            workflow_jobs_created,
+            workflow_jobs_updated,
+            workflow_steps_created,
+            workflow_steps_updated,
+        ) = self._upsert_workflow_jobs(
+            workflow_runs,
+            snapshot.workflow_jobs,
+        )
+        (
+            workflow_artifacts_created,
+            workflow_artifacts_updated,
+        ) = self._upsert_workflow_artifacts(
+            repository,
+            workflow_runs,
+            snapshot.workflow_artifacts,
+        )
 
         repository.last_sync = synced_at
         repository.save(update_fields=["last_sync", "updated_at"])
@@ -120,6 +162,16 @@ class RepositorySyncService:
             ),
             branches_created=branches_created,
             branches_updated=branches_updated,
+            workflows_created=workflows_created,
+            workflows_updated=workflows_updated,
+            workflow_runs_created=workflow_runs_created,
+            workflow_runs_updated=workflow_runs_updated,
+            workflow_jobs_created=workflow_jobs_created,
+            workflow_jobs_updated=workflow_jobs_updated,
+            workflow_steps_created=workflow_steps_created,
+            workflow_steps_updated=workflow_steps_updated,
+            workflow_artifacts_created=workflow_artifacts_created,
+            workflow_artifacts_updated=workflow_artifacts_updated,
         )
 
     def _upsert_repository(self, project, data):
@@ -520,6 +572,186 @@ class RepositorySyncService:
             else:
                 updated_count += 1
 
+        return created_count, updated_count
+
+    def _upsert_workflows(self, repository, workflows):
+        instances = {}
+        created_count = 0
+        updated_count = 0
+        for data in workflows:
+            workflow, created = Workflow.objects.update_or_create(
+                repository=repository,
+                github_id=data.github_id,
+                defaults={
+                    "node_id": data.node_id,
+                    "name": data.name,
+                    "path": data.path,
+                    "state": data.state,
+                    "github_url": data.github_url,
+                    "html_url": data.html_url,
+                    "badge_url": data.badge_url,
+                    "github_created_at": data.github_created_at,
+                    "github_updated_at": data.github_updated_at,
+                },
+            )
+            instances[data.github_id] = workflow
+            if created:
+                created_count += 1
+            else:
+                updated_count += 1
+        return instances, created_count, updated_count
+
+    def _upsert_workflow_runs(self, repository, workflows, runs):
+        instances = {}
+        created_count = 0
+        updated_count = 0
+        for data in runs:
+            workflow = workflows.get(data.workflow_github_id)
+            if workflow is None:
+                workflow = Workflow.objects.filter(
+                    repository=repository,
+                    github_id=data.workflow_github_id,
+                ).first()
+            workflow_run, created = WorkflowRun.objects.update_or_create(
+                repository=repository,
+                github_id=data.github_id,
+                defaults={
+                    "workflow": workflow,
+                    "node_id": data.node_id,
+                    "name": data.name,
+                    "display_title": data.display_title,
+                    "run_number": data.run_number,
+                    "run_attempt": data.run_attempt,
+                    "event": data.event,
+                    "status": data.status,
+                    "conclusion": data.conclusion,
+                    "workflow_github_id": data.workflow_github_id,
+                    "check_suite_id": data.check_suite_id,
+                    "check_suite_node_id": data.check_suite_node_id,
+                    "head_branch": data.head_branch,
+                    "head_sha": data.head_sha,
+                    "actor_login": data.actor_login,
+                    "actor_github_id": data.actor_github_id,
+                    "triggering_actor_login": (
+                        data.triggering_actor_login
+                    ),
+                    "triggering_actor_github_id": (
+                        data.triggering_actor_github_id
+                    ),
+                    "github_created_at": data.github_created_at,
+                    "github_updated_at": data.github_updated_at,
+                    "run_started_at": data.run_started_at,
+                    "github_url": data.github_url,
+                    "html_url": data.html_url,
+                    "jobs_url": data.jobs_url,
+                    "logs_url": data.logs_url,
+                    "artifacts_url": data.artifacts_url,
+                    "cancel_url": data.cancel_url,
+                    "rerun_url": data.rerun_url,
+                },
+            )
+            instances[data.github_id] = workflow_run
+            if created:
+                created_count += 1
+            else:
+                updated_count += 1
+        return instances, created_count, updated_count
+
+    def _upsert_workflow_jobs(self, workflow_runs, jobs):
+        jobs_created = 0
+        jobs_updated = 0
+        steps_created = 0
+        steps_updated = 0
+        for data in jobs:
+            workflow_run = workflow_runs.get(data.workflow_run_github_id)
+            if workflow_run is None:
+                raise RepositorySyncError(
+                    "Workflow job references a run that was not returned by "
+                    "GitHub."
+                )
+            workflow_job, created = WorkflowJob.objects.update_or_create(
+                workflow_run=workflow_run,
+                github_id=data.github_id,
+                defaults={
+                    "node_id": data.node_id,
+                    "name": data.name,
+                    "status": data.status,
+                    "conclusion": data.conclusion,
+                    "head_sha": data.head_sha,
+                    "runner_id": data.runner_id,
+                    "runner_name": data.runner_name,
+                    "runner_group_id": data.runner_group_id,
+                    "runner_group_name": data.runner_group_name,
+                    "labels": data.labels,
+                    "started_at": data.started_at,
+                    "completed_at": data.completed_at,
+                    "github_url": data.github_url,
+                    "html_url": data.html_url,
+                },
+            )
+            if created:
+                jobs_created += 1
+            else:
+                jobs_updated += 1
+
+            for step_data in data.steps:
+                _, step_created = WorkflowStep.objects.update_or_create(
+                    workflow_job=workflow_job,
+                    number=step_data.number,
+                    defaults={
+                        "name": step_data.name,
+                        "status": step_data.status,
+                        "conclusion": step_data.conclusion,
+                        "started_at": step_data.started_at,
+                        "completed_at": step_data.completed_at,
+                    },
+                )
+                if step_created:
+                    steps_created += 1
+                else:
+                    steps_updated += 1
+
+        return jobs_created, jobs_updated, steps_created, steps_updated
+
+    def _upsert_workflow_artifacts(
+        self,
+        repository,
+        workflow_runs,
+        artifacts,
+    ):
+        created_count = 0
+        updated_count = 0
+        for data in artifacts:
+            workflow_run = workflow_runs.get(data.workflow_run_github_id)
+            if workflow_run is None:
+                workflow_run = WorkflowRun.objects.filter(
+                    repository=repository,
+                    github_id=data.workflow_run_github_id,
+                ).first()
+            if workflow_run is None:
+                raise RepositorySyncError(
+                    "Workflow artifact references a run that was not returned "
+                    "by GitHub."
+                )
+            _, created = WorkflowArtifact.objects.update_or_create(
+                workflow_run=workflow_run,
+                github_id=data.github_id,
+                defaults={
+                    "node_id": data.node_id,
+                    "name": data.name,
+                    "size_in_bytes": data.size_in_bytes,
+                    "expired": data.expired,
+                    "digest": data.digest,
+                    "archive_download_url": data.archive_download_url,
+                    "github_created_at": data.github_created_at,
+                    "github_updated_at": data.github_updated_at,
+                    "expires_at": data.expires_at,
+                },
+            )
+            if created:
+                created_count += 1
+            else:
+                updated_count += 1
         return created_count, updated_count
 
     def _contributor_key(self, contributor):

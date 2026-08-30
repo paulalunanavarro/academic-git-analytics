@@ -174,6 +174,18 @@ class IssuePayloadGitHubClient:
     def iter_branches(self, owner, repository):
         return iter(())
 
+    def iter_workflows(self, owner, repository):
+        return iter(())
+
+    def iter_workflow_runs(self, owner, repository):
+        return iter(())
+
+    def iter_workflow_jobs(self, owner, repository, run_id):
+        return iter(())
+
+    def iter_workflow_artifacts(self, owner, repository):
+        return iter(())
+
 
 class GitHubIssueNormalizationTests(SimpleTestCase):
     def test_pull_requests_and_their_comments_are_excluded(self):

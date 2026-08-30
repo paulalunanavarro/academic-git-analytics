@@ -15,7 +15,7 @@ from apps.repositories.services import RepositorySyncError, RepositorySyncServic
 class Command(BaseCommand):
     help = (
         "Synchronize a GitHub repository, contributors, commits, issues, "
-        "issue comments, pull requests, reviews, and branches."
+        "issue comments, pull requests, reviews, branches, and Actions data."
     )
 
     def add_arguments(self, parser):
@@ -107,6 +107,16 @@ class Command(BaseCommand):
             f"{len(snapshot.pull_request_review_comments)}\n"
         )
         self.stdout.write(f"Branches obtenidas: {len(snapshot.branches)}\n")
+        self.stdout.write(f"Workflows obtenidos: {len(snapshot.workflows)}")
+        self.stdout.write(f"Workflow runs obtenidas: {len(snapshot.workflow_runs)}")
+        self.stdout.write(f"Workflow jobs obtenidos: {len(snapshot.workflow_jobs)}")
+        self.stdout.write(
+            "Workflow steps obtenidos: "
+            f"{sum(len(job.steps) for job in snapshot.workflow_jobs)}"
+        )
+        self.stdout.write(
+            f"Workflow artifacts obtenidos: {len(snapshot.workflow_artifacts)}\n"
+        )
         self.stdout.write("Repository guardado: 1")
         self.stdout.write(
             f"Contributors creados: {result.contributors_created}"
@@ -156,6 +166,34 @@ class Command(BaseCommand):
         )
         self.stdout.write(f"Branches creadas: {result.branches_created}")
         self.stdout.write(f"Branches actualizadas: {result.branches_updated}\n")
+        self.stdout.write(f"Workflows creados: {result.workflows_created}")
+        self.stdout.write(f"Workflows actualizados: {result.workflows_updated}")
+        self.stdout.write(
+            f"Workflow runs creadas: {result.workflow_runs_created}"
+        )
+        self.stdout.write(
+            f"Workflow runs actualizadas: {result.workflow_runs_updated}"
+        )
+        self.stdout.write(
+            f"Workflow jobs creados: {result.workflow_jobs_created}"
+        )
+        self.stdout.write(
+            f"Workflow jobs actualizados: {result.workflow_jobs_updated}"
+        )
+        self.stdout.write(
+            f"Workflow steps creados: {result.workflow_steps_created}"
+        )
+        self.stdout.write(
+            f"Workflow steps actualizados: {result.workflow_steps_updated}"
+        )
+        self.stdout.write(
+            "Workflow artifacts creados: "
+            f"{result.workflow_artifacts_created}"
+        )
+        self.stdout.write(
+            "Workflow artifacts actualizados: "
+            f"{result.workflow_artifacts_updated}\n"
+        )
         self.stdout.write(
             self.style.SUCCESS("Sincronización completada correctamente.")
         )

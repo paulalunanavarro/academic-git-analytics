@@ -118,6 +118,32 @@ class GitHubClient:
             f"{self._repository_path(owner, repository)}/branches"
         )
 
+    def iter_workflows(self, owner, repository):
+        yield from self._paginate(
+            f"{self._repository_path(owner, repository)}/actions/workflows",
+            collection_key="workflows",
+        )
+
+    def iter_workflow_runs(self, owner, repository):
+        yield from self._paginate(
+            f"{self._repository_path(owner, repository)}/actions/runs",
+            collection_key="workflow_runs",
+        )
+
+    def iter_workflow_jobs(self, owner, repository, run_id):
+        yield from self._paginate(
+            f"{self._repository_path(owner, repository)}/actions/runs/"
+            f"{quote(str(run_id), safe='')}/jobs",
+            params={"filter": "latest"},
+            collection_key="jobs",
+        )
+
+    def iter_workflow_artifacts(self, owner, repository):
+        yield from self._paginate(
+            f"{self._repository_path(owner, repository)}/actions/artifacts",
+            collection_key="artifacts",
+        )
+
     def get_commit(self, owner, repository, sha):
         path = f"{self._repository_path(owner, repository)}/commits/{quote(sha, safe='')}"
         response = self._request(self._url(path), params={"per_page": 100})
@@ -147,13 +173,19 @@ class GitHubClient:
     def _repository_path(self, owner, repository):
         return f"/repos/{quote(owner, safe='')}/{quote(repository, safe='')}"
 
-    def _paginate(self, path, params=None):
+    def _paginate(self, path, params=None, collection_key=None):
         url = self._url(path)
         params = {"per_page": 100, **(params or {})}
 
         while url:
             response = self._request(url, params=params)
             payload = self._decode_json(response)
+            if collection_key is not None:
+                if not isinstance(payload, dict):
+                    raise GitHubInvalidResponseError(
+                        "GitHub returned an invalid paginated response."
+                    )
+                payload = payload.get(collection_key)
             if not isinstance(payload, list):
                 raise GitHubInvalidResponseError(
                     "GitHub returned an invalid paginated response."

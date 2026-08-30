@@ -14,6 +14,11 @@ from .models import (
     PullRequestReview,
     PullRequestReviewComment,
     Repository,
+    Workflow,
+    WorkflowArtifact,
+    WorkflowJob,
+    WorkflowRun,
+    WorkflowStep,
 )
 
 
@@ -402,5 +407,195 @@ class BranchAdmin(ProfessorScopedAdminMixin, admin.ModelAdmin):
                 request,
                 Repository.objects.all(),
                 "project__subject__professors",
+            )
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+@admin.register(Workflow)
+class WorkflowAdmin(ProfessorScopedAdminMixin, admin.ModelAdmin):
+    professor_lookup = "repository__project__subject__professors"
+    list_display = (
+        "repository",
+        "name",
+        "path",
+        "state",
+        "github_updated_at",
+    )
+    search_fields = ("name", "path", "repository__name")
+    list_filter = (
+        ("repository", admin.RelatedOnlyFieldListFilter),
+        "state",
+    )
+    ordering = ("repository", "name")
+    list_select_related = ("repository",)
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "repository":
+            kwargs["queryset"] = self.scope_related_queryset(
+                request,
+                Repository.objects.all(),
+                "project__subject__professors",
+            )
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+@admin.register(WorkflowRun)
+class WorkflowRunAdmin(ProfessorScopedAdminMixin, admin.ModelAdmin):
+    professor_lookup = "repository__project__subject__professors"
+    list_display = (
+        "repository",
+        "workflow",
+        "run_number",
+        "run_attempt",
+        "event",
+        "head_branch",
+        "actor_login",
+        "status",
+        "conclusion",
+        "run_started_at",
+    )
+    search_fields = (
+        "head_sha",
+        "head_branch",
+        "actor_login",
+        "workflow__name",
+        "display_title",
+    )
+    list_filter = (
+        ("repository", admin.RelatedOnlyFieldListFilter),
+        ("workflow", admin.RelatedOnlyFieldListFilter),
+        "event",
+        "status",
+        "conclusion",
+    )
+    ordering = ("-run_started_at", "-github_id")
+    list_select_related = ("repository", "workflow")
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "repository":
+            kwargs["queryset"] = self.scope_related_queryset(
+                request,
+                Repository.objects.all(),
+                "project__subject__professors",
+            )
+        elif db_field.name == "workflow":
+            kwargs["queryset"] = self.scope_related_queryset(
+                request,
+                Workflow.objects.all(),
+                "repository__project__subject__professors",
+            )
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+@admin.register(WorkflowJob)
+class WorkflowJobAdmin(ProfessorScopedAdminMixin, admin.ModelAdmin):
+    professor_lookup = (
+        "workflow_run__repository__project__subject__professors"
+    )
+    list_display = (
+        "workflow_run",
+        "name",
+        "status",
+        "conclusion",
+        "runner_name",
+        "started_at",
+        "completed_at",
+    )
+    search_fields = (
+        "name",
+        "runner_name",
+        "workflow_run__display_title",
+        "workflow_run__repository__name",
+    )
+    list_filter = (
+        ("workflow_run", admin.RelatedOnlyFieldListFilter),
+        "status",
+        "conclusion",
+    )
+    ordering = ("-started_at", "-github_id")
+    list_select_related = ("workflow_run", "workflow_run__repository")
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "workflow_run":
+            kwargs["queryset"] = self.scope_related_queryset(
+                request,
+                WorkflowRun.objects.all(),
+                "repository__project__subject__professors",
+            )
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+@admin.register(WorkflowStep)
+class WorkflowStepAdmin(ProfessorScopedAdminMixin, admin.ModelAdmin):
+    professor_lookup = (
+        "workflow_job__workflow_run__repository__project__subject__professors"
+    )
+    list_display = (
+        "workflow_job",
+        "number",
+        "name",
+        "status",
+        "conclusion",
+        "started_at",
+        "completed_at",
+    )
+    search_fields = (
+        "name",
+        "workflow_job__name",
+        "workflow_job__workflow_run__repository__name",
+    )
+    list_filter = (
+        ("workflow_job", admin.RelatedOnlyFieldListFilter),
+        "status",
+        "conclusion",
+    )
+    ordering = ("workflow_job", "number")
+    list_select_related = (
+        "workflow_job",
+        "workflow_job__workflow_run",
+    )
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "workflow_job":
+            kwargs["queryset"] = self.scope_related_queryset(
+                request,
+                WorkflowJob.objects.all(),
+                "workflow_run__repository__project__subject__professors",
+            )
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+@admin.register(WorkflowArtifact)
+class WorkflowArtifactAdmin(ProfessorScopedAdminMixin, admin.ModelAdmin):
+    professor_lookup = (
+        "workflow_run__repository__project__subject__professors"
+    )
+    list_display = (
+        "workflow_run",
+        "name",
+        "size_in_bytes",
+        "expired",
+        "github_created_at",
+        "expires_at",
+    )
+    search_fields = (
+        "name",
+        "digest",
+        "workflow_run__display_title",
+        "workflow_run__repository__name",
+    )
+    list_filter = (
+        ("workflow_run", admin.RelatedOnlyFieldListFilter),
+        "expired",
+    )
+    ordering = ("-github_created_at", "-github_id")
+    list_select_related = ("workflow_run", "workflow_run__repository")
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "workflow_run":
+            kwargs["queryset"] = self.scope_related_queryset(
+                request,
+                WorkflowRun.objects.all(),
+                "repository__project__subject__professors",
             )
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
