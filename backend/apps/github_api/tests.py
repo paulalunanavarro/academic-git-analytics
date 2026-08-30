@@ -21,6 +21,7 @@ from .client import (
     GitHubNotFoundError,
     GitHubPermissionError,
     GitHubRateLimitError,
+    GitHubStatisticResponse,
 )
 from .services import (
     AcademicContextMismatchError,
@@ -239,6 +240,23 @@ class FakeGitHubClient:
 
     def iter_workflow_artifacts(self, owner, repository):
         return iter(())
+
+    def get_commit_activity(self, owner, repository):
+        return GitHubStatisticResponse("available", [], 200)
+
+    def get_code_frequency(self, owner, repository):
+        return GitHubStatisticResponse("available", [], 200)
+
+    def get_contributor_activity(self, owner, repository):
+        return GitHubStatisticResponse("available", [], 200)
+
+    def get_participation(self, owner, repository):
+        return GitHubStatisticResponse(
+            "available", {"all": [], "owner": []}, 200
+        )
+
+    def get_punch_card(self, owner, repository):
+        return GitHubStatisticResponse("available", [], 200)
 
     def get_commit(self, owner, repository, sha):
         return {

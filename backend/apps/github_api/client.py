@@ -1,4 +1,6 @@
 from collections.abc import Mapping
+from dataclasses import dataclass
+from time import sleep
 from urllib.parse import quote
 
 import requests
@@ -28,13 +30,40 @@ class GitHubInvalidResponseError(GitHubAPIError):
     pass
 
 
+STATISTIC_AVAILABLE = "available"
+STATISTIC_EMPTY = "empty"
+STATISTIC_PENDING = "pending"
+STATISTIC_UNAVAILABLE = "unavailable"
+
+
+@dataclass(frozen=True)
+class GitHubStatisticResponse:
+    state: str
+    payload: object | None
+    http_status: int
+    detail: str | None = None
+
+
 class GitHubClient:
     base_url = "https://api.github.com"
     api_version = "2026-03-10"
 
-    def __init__(self, token, session=None, timeout=30):
+    def __init__(
+        self,
+        token,
+        session=None,
+        timeout=30,
+        statistics_attempts=3,
+        statistics_retry_delay=0.25,
+        sleeper=sleep,
+    ):
+        if statistics_attempts < 1:
+            raise ValueError("statistics_attempts must be at least 1.")
         self.session = session or requests.Session()
         self.timeout = timeout
+        self.statistics_attempts = statistics_attempts
+        self.statistics_retry_delay = statistics_retry_delay
+        self.sleeper = sleeper
         self.headers = {
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": self.api_version,
@@ -144,6 +173,47 @@ class GitHubClient:
             collection_key="artifacts",
         )
 
+    def get_commit_activity(self, owner, repository):
+        return self._get_repository_statistic(
+            owner,
+            repository,
+            "commit_activity",
+            empty_payload=[],
+        )
+
+    def get_code_frequency(self, owner, repository):
+        return self._get_repository_statistic(
+            owner,
+            repository,
+            "code_frequency",
+            empty_payload=[],
+            allow_unavailable=True,
+        )
+
+    def get_contributor_activity(self, owner, repository):
+        return self._get_repository_statistic(
+            owner,
+            repository,
+            "contributors",
+            empty_payload=[],
+        )
+
+    def get_participation(self, owner, repository):
+        return self._get_repository_statistic(
+            owner,
+            repository,
+            "participation",
+            empty_payload={"all": [], "owner": []},
+        )
+
+    def get_punch_card(self, owner, repository):
+        return self._get_repository_statistic(
+            owner,
+            repository,
+            "punch_card",
+            empty_payload=[],
+        )
+
     def get_commit(self, owner, repository, sha):
         path = f"{self._repository_path(owner, repository)}/commits/{quote(sha, safe='')}"
         response = self._request(self._url(path), params={"per_page": 100})
@@ -172,6 +242,59 @@ class GitHubClient:
 
     def _repository_path(self, owner, repository):
         return f"/repos/{quote(owner, safe='')}/{quote(repository, safe='')}"
+
+    def _get_repository_statistic(
+        self,
+        owner,
+        repository,
+        statistic,
+        *,
+        empty_payload,
+        allow_unavailable=False,
+    ):
+        url = self._url(
+            f"{self._repository_path(owner, repository)}/stats/{statistic}"
+        )
+        accepted_statuses = {422} if allow_unavailable else set()
+        for attempt in range(self.statistics_attempts):
+            response = self._request(
+                url,
+                accepted_statuses=accepted_statuses,
+            )
+            if response.status_code == 200:
+                return GitHubStatisticResponse(
+                    state=STATISTIC_AVAILABLE,
+                    payload=self._decode_json(response),
+                    http_status=200,
+                )
+            if response.status_code == 202:
+                if attempt + 1 < self.statistics_attempts:
+                    self.sleeper(self.statistics_retry_delay)
+                    continue
+                return GitHubStatisticResponse(
+                    state=STATISTIC_PENDING,
+                    payload=None,
+                    http_status=202,
+                    detail="GitHub is still computing this statistic.",
+                )
+            if response.status_code == 204:
+                return GitHubStatisticResponse(
+                    state=STATISTIC_EMPTY,
+                    payload=empty_payload,
+                    http_status=204,
+                )
+            if response.status_code == 422 and allow_unavailable:
+                return GitHubStatisticResponse(
+                    state=STATISTIC_UNAVAILABLE,
+                    payload=None,
+                    http_status=422,
+                    detail=self._error_message(response),
+                )
+            raise GitHubInvalidResponseError(
+                "GitHub returned an unexpected repository statistics status."
+            )
+
+        raise AssertionError("Statistics retry loop ended unexpectedly.")
 
     def _paginate(self, path, params=None, collection_key=None):
         url = self._url(path)
@@ -207,7 +330,13 @@ class GitHubClient:
             )
         return dict(payload)
 
-    def _request(self, url, params=None, headers=None):
+    def _request(
+        self,
+        url,
+        params=None,
+        headers=None,
+        accepted_statuses=(),
+    ):
         request_headers = {**self.headers, **(headers or {})}
         try:
             response = self.session.get(
@@ -219,7 +348,10 @@ class GitHubClient:
         except requests.RequestException as exc:
             raise GitHubAPIError(f"Could not connect to GitHub: {exc}") from exc
 
-        if 200 <= response.status_code < 300:
+        if (
+            200 <= response.status_code < 300
+            or response.status_code in accepted_statuses
+        ):
             return response
 
         message = self._error_message(response)

@@ -7,6 +7,7 @@ from .models import (
     Branch,
     Commit,
     Contributor,
+    GitHubRepositoryStatistics,
     Issue,
     IssueComment,
     PullRequest,
@@ -597,5 +598,27 @@ class WorkflowArtifactAdmin(ProfessorScopedAdminMixin, admin.ModelAdmin):
                 request,
                 WorkflowRun.objects.all(),
                 "repository__project__subject__professors",
+            )
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+@admin.register(GitHubRepositoryStatistics)
+class GitHubRepositoryStatisticsAdmin(
+    ProfessorScopedAdminMixin,
+    admin.ModelAdmin,
+):
+    professor_lookup = "repository__project__subject__professors"
+    list_display = ("repository", "last_synced_at", "updated_at")
+    search_fields = ("repository__name", "repository__owner")
+    list_filter = (("repository", admin.RelatedOnlyFieldListFilter),)
+    ordering = ("repository",)
+    list_select_related = ("repository",)
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "repository":
+            kwargs["queryset"] = self.scope_related_queryset(
+                request,
+                Repository.objects.all(),
+                "project__subject__professors",
             )
         return super().formfield_for_foreignkey(db_field, request, **kwargs)

@@ -780,3 +780,37 @@ class WorkflowArtifact(models.Model):
 
     def __str__(self):
         return f"{self.workflow_run} artifact {self.name}"
+
+
+class GitHubRepositoryStatistics(models.Model):
+    """Official GitHub aggregates, kept separate from derived analytics.
+
+    GitHub excludes merge commits from all repository statistics and also
+    excludes empty commits from contributor statistics.
+    """
+
+    repository = models.OneToOneField(
+        Repository,
+        on_delete=models.CASCADE,
+        related_name="github_statistics",
+    )
+    commit_activity = models.JSONField(null=True, blank=True)
+    code_frequency = models.JSONField(null=True, blank=True)
+    contributor_activity = models.JSONField(null=True, blank=True)
+    participation = models.JSONField(null=True, blank=True)
+    punch_card = models.JSONField(null=True, blank=True)
+    source_default_branch_sha = models.CharField(
+        max_length=64,
+        null=True,
+        blank=True,
+    )
+    last_synced_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name_plural = "GitHub repository statistics"
+        ordering = ["repository"]
+
+    def __str__(self):
+        return f"GitHub statistics for {self.repository}"

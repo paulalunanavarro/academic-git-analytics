@@ -8,6 +8,7 @@ from .models import (
     Branch,
     Commit,
     Contributor,
+    GitHubRepositoryStatistics,
     Issue,
     IssueComment,
     PullRequest,
@@ -59,6 +60,8 @@ class RepositorySyncResult:
     workflow_steps_updated: int
     workflow_artifacts_created: int
     workflow_artifacts_updated: int
+    repository_statistics_created: int
+    repository_statistics_updated: int
 
 
 class RepositorySyncService:
@@ -133,6 +136,14 @@ class RepositorySyncService:
             workflow_runs,
             snapshot.workflow_artifacts,
         )
+        (
+            repository_statistics_created,
+            repository_statistics_updated,
+        ) = self._upsert_repository_statistics(
+            repository,
+            snapshot.repository_statistics,
+            synced_at,
+        )
 
         repository.last_sync = synced_at
         repository.save(update_fields=["last_sync", "updated_at"])
@@ -172,6 +183,8 @@ class RepositorySyncService:
             workflow_steps_updated=workflow_steps_updated,
             workflow_artifacts_created=workflow_artifacts_created,
             workflow_artifacts_updated=workflow_artifacts_updated,
+            repository_statistics_created=repository_statistics_created,
+            repository_statistics_updated=repository_statistics_updated,
         )
 
     def _upsert_repository(self, project, data):
@@ -753,6 +766,42 @@ class RepositorySyncService:
             else:
                 updated_count += 1
         return created_count, updated_count
+
+    def _upsert_repository_statistics(
+        self,
+        repository,
+        statistics_data,
+        synced_at,
+    ):
+        if statistics_data is None:
+            return 0, 0
+
+        statistics, created = GitHubRepositoryStatistics.objects.get_or_create(
+            repository=repository,
+            defaults={"last_synced_at": synced_at},
+        )
+        update_fields = {"last_synced_at", "updated_at"}
+        blocks = {
+            "commit_activity": statistics_data.commit_activity,
+            "code_frequency": statistics_data.code_frequency,
+            "contributor_activity": statistics_data.contributor_activity,
+            "participation": statistics_data.participation,
+            "punch_card": statistics_data.punch_card,
+        }
+        for field, block in blocks.items():
+            if block.payload is not None:
+                setattr(statistics, field, block.payload)
+                update_fields.add(field)
+
+        if all(block.payload is not None for block in blocks.values()):
+            statistics.source_default_branch_sha = (
+                statistics_data.source_default_branch_sha
+            )
+            update_fields.add("source_default_branch_sha")
+
+        statistics.last_synced_at = synced_at
+        statistics.save(update_fields=sorted(update_fields))
+        return (1, 0) if created else (0, 1)
 
     def _contributor_key(self, contributor):
         if contributor.github_username:

@@ -15,7 +15,8 @@ from apps.repositories.services import RepositorySyncError, RepositorySyncServic
 class Command(BaseCommand):
     help = (
         "Synchronize a GitHub repository, contributors, commits, issues, "
-        "issue comments, pull requests, reviews, branches, and Actions data."
+        "issue comments, pull requests, reviews, branches, Actions data, and "
+        "official repository statistics."
     )
 
     def add_arguments(self, parser):
@@ -117,6 +118,18 @@ class Command(BaseCommand):
         self.stdout.write(
             f"Workflow artifacts obtenidos: {len(snapshot.workflow_artifacts)}\n"
         )
+        self.stdout.write("Repository statistics:")
+        statistics = snapshot.repository_statistics
+        for label, block in (
+            ("Commit activity", statistics.commit_activity),
+            ("Code frequency", statistics.code_frequency),
+            ("Contributor activity", statistics.contributor_activity),
+            ("Participation", statistics.participation),
+            ("Punch card", statistics.punch_card),
+        ):
+            self.stdout.write(
+                f"  {label}: {self._statistics_status(block)}"
+            )
         self.stdout.write("Repository guardado: 1")
         self.stdout.write(
             f"Contributors creados: {result.contributors_created}"
@@ -195,5 +208,23 @@ class Command(BaseCommand):
             f"{result.workflow_artifacts_updated}\n"
         )
         self.stdout.write(
+            "Repository statistics creadas: "
+            f"{result.repository_statistics_created}"
+        )
+        self.stdout.write(
+            "Repository statistics actualizadas: "
+            f"{result.repository_statistics_updated}\n"
+        )
+        self.stdout.write(
             self.style.SUCCESS("Sincronización completada correctamente.")
         )
+
+    def _statistics_status(self, block):
+        if block.state == "available":
+            return "updated"
+        if block.state == "empty":
+            return "updated (GitHub 204: no content)"
+        if block.state == "pending":
+            return "pending (GitHub 202 after bounded retries)"
+        detail = f": {block.detail}" if block.detail else ""
+        return f"unavailable (GitHub {block.http_status}{detail})"

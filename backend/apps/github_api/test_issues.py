@@ -10,7 +10,7 @@ from apps.repositories.models import Issue, IssueComment, Repository
 from apps.repositories.services import RepositorySyncService
 from apps.subjects.models import Subject
 
-from .client import GitHubClient, GitHubPermissionError
+from .client import GitHubClient, GitHubPermissionError, GitHubStatisticResponse
 from .services import GitHubRepositoryService
 from .tests import api_response
 
@@ -185,6 +185,23 @@ class IssuePayloadGitHubClient:
 
     def iter_workflow_artifacts(self, owner, repository):
         return iter(())
+
+    def get_commit_activity(self, owner, repository):
+        return GitHubStatisticResponse("available", [], 200)
+
+    def get_code_frequency(self, owner, repository):
+        return GitHubStatisticResponse("available", [], 200)
+
+    def get_contributor_activity(self, owner, repository):
+        return GitHubStatisticResponse("available", [], 200)
+
+    def get_participation(self, owner, repository):
+        return GitHubStatisticResponse(
+            "available", {"all": [], "owner": []}, 200
+        )
+
+    def get_punch_card(self, owner, repository):
+        return GitHubStatisticResponse("available", [], 200)
 
 
 class GitHubIssueNormalizationTests(SimpleTestCase):

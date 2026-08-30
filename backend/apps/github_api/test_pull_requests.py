@@ -18,8 +18,12 @@ from apps.repositories.services import RepositorySyncService
 from apps.subjects.models import Subject
 from apps.users.models import User
 
-from .client import GitHubClient, GitHubPermissionError
-from .client import GitHubNotFoundError
+from .client import (
+    GitHubClient,
+    GitHubNotFoundError,
+    GitHubPermissionError,
+    GitHubStatisticResponse,
+)
 from .services import GitHubRepositoryService
 from .test_issues import issue_comment_payload, issue_payload
 from .tests import api_response
@@ -291,6 +295,23 @@ class PullRequestGitHubClient:
 
     def iter_workflow_artifacts(self, owner, repository):
         return iter(())
+
+    def get_commit_activity(self, owner, repository):
+        return GitHubStatisticResponse("available", [], 200)
+
+    def get_code_frequency(self, owner, repository):
+        return GitHubStatisticResponse("available", [], 200)
+
+    def get_contributor_activity(self, owner, repository):
+        return GitHubStatisticResponse("available", [], 200)
+
+    def get_participation(self, owner, repository):
+        return GitHubStatisticResponse(
+            "available", {"all": [], "owner": []}, 200
+        )
+
+    def get_punch_card(self, owner, repository):
+        return GitHubStatisticResponse("available", [], 200)
 
 
 class GitHubPullRequestNormalizationTests(SimpleTestCase):

@@ -4,7 +4,14 @@ from datetime import datetime, timezone
 import json
 from urllib.parse import urlparse
 
-from .client import GitHubInvalidResponseError, GitHubNotFoundError
+from .client import (
+    STATISTIC_AVAILABLE,
+    STATISTIC_EMPTY,
+    STATISTIC_PENDING,
+    STATISTIC_UNAVAILABLE,
+    GitHubInvalidResponseError,
+    GitHubNotFoundError,
+)
 
 
 class SyntheticManifestError(GitHubInvalidResponseError):
@@ -302,6 +309,24 @@ class GitHubWorkflowArtifactData:
 
 
 @dataclass(frozen=True)
+class GitHubStatisticBlockData:
+    state: str
+    payload: list | dict | None
+    http_status: int
+    detail: str | None
+
+
+@dataclass(frozen=True)
+class GitHubRepositoryStatisticsData:
+    commit_activity: GitHubStatisticBlockData
+    code_frequency: GitHubStatisticBlockData
+    contributor_activity: GitHubStatisticBlockData
+    participation: GitHubStatisticBlockData
+    punch_card: GitHubStatisticBlockData
+    source_default_branch_sha: str | None
+
+
+@dataclass(frozen=True)
 class GitHubRepositorySnapshot:
     repository: GitHubRepositoryData
     contributors: tuple[GitHubContributorData, ...]
@@ -319,6 +344,7 @@ class GitHubRepositorySnapshot:
     workflow_runs: tuple[GitHubWorkflowRunData, ...] = ()
     workflow_jobs: tuple[GitHubWorkflowJobData, ...] = ()
     workflow_artifacts: tuple[GitHubWorkflowArtifactData, ...] = ()
+    repository_statistics: GitHubRepositoryStatisticsData | None = None
 
 
 @dataclass(frozen=True)
@@ -558,6 +584,41 @@ class GitHubRepositoryService:
                 repository,
             )
         )
+        repository_statistics = GitHubRepositoryStatisticsData(
+            commit_activity=self._transform_statistic_block(
+                self.client.get_commit_activity(owner, repository),
+                self._transform_commit_activity,
+                "commit activity",
+            ),
+            code_frequency=self._transform_statistic_block(
+                self.client.get_code_frequency(owner, repository),
+                self._transform_code_frequency,
+                "code frequency",
+            ),
+            contributor_activity=self._transform_statistic_block(
+                self.client.get_contributor_activity(owner, repository),
+                self._transform_contributor_activity,
+                "contributor activity",
+            ),
+            participation=self._transform_statistic_block(
+                self.client.get_participation(owner, repository),
+                self._transform_participation,
+                "participation",
+            ),
+            punch_card=self._transform_statistic_block(
+                self.client.get_punch_card(owner, repository),
+                self._transform_punch_card,
+                "punch card",
+            ),
+            source_default_branch_sha=next(
+                (
+                    branch.head_sha
+                    for branch in branches
+                    if branch.name == repository_data.default_branch
+                ),
+                None,
+            ),
+        )
         return GitHubRepositorySnapshot(
             repository=repository_data,
             contributors=contributors,
@@ -575,6 +636,7 @@ class GitHubRepositoryService:
             workflow_runs=workflow_runs,
             workflow_jobs=workflow_jobs,
             workflow_artifacts=workflow_artifacts,
+            repository_statistics=repository_statistics,
         )
 
     def _load_synthetic_identities(self, manifest):
@@ -1438,6 +1500,141 @@ class GitHubRepositoryService:
             ),
         )
 
+    def _transform_statistic_block(
+        self,
+        response,
+        transformer,
+        context,
+    ):
+        valid_states = {
+            STATISTIC_AVAILABLE,
+            STATISTIC_EMPTY,
+            STATISTIC_PENDING,
+            STATISTIC_UNAVAILABLE,
+        }
+        if response.state not in valid_states:
+            raise GitHubInvalidResponseError(
+                f"GitHub returned an invalid {context} state."
+            )
+        payload = None
+        if response.state in {STATISTIC_AVAILABLE, STATISTIC_EMPTY}:
+            payload = transformer(response.payload)
+        return GitHubStatisticBlockData(
+            state=response.state,
+            payload=payload,
+            http_status=response.http_status,
+            detail=response.detail,
+        )
+
+    def _transform_commit_activity(self, payload):
+        if not isinstance(payload, list):
+            raise GitHubInvalidResponseError(
+                "GitHub commit activity data must be a list."
+            )
+        for week in payload:
+            if not isinstance(week, dict):
+                raise GitHubInvalidResponseError(
+                    "GitHub commit activity contains an invalid week."
+                )
+            self._nonnegative_integer(
+                week.get("week"), "commit activity week"
+            )
+            self._nonnegative_integer(
+                week.get("total"), "commit activity total"
+            )
+            days = week.get("days")
+            if not isinstance(days, list) or len(days) != 7:
+                raise GitHubInvalidResponseError(
+                    "GitHub commit activity contains invalid daily data."
+                )
+            for value in days:
+                self._nonnegative_integer(value, "commit activity day")
+        return payload
+
+    def _transform_code_frequency(self, payload):
+        if not isinstance(payload, list):
+            raise GitHubInvalidResponseError(
+                "GitHub code frequency data must be a list."
+            )
+        for week in payload:
+            if not isinstance(week, list) or len(week) != 3:
+                raise GitHubInvalidResponseError(
+                    "GitHub code frequency contains an invalid week."
+                )
+            for value in week:
+                self._integer(value, "code frequency value")
+        return payload
+
+    def _transform_contributor_activity(self, payload):
+        if not isinstance(payload, list):
+            raise GitHubInvalidResponseError(
+                "GitHub contributor activity data must be a list."
+            )
+        for contributor in payload:
+            if not isinstance(contributor, dict):
+                raise GitHubInvalidResponseError(
+                    "GitHub contributor activity contains an invalid entry."
+                )
+            author = contributor.get("author")
+            if author is not None and not isinstance(author, dict):
+                raise GitHubInvalidResponseError(
+                    "GitHub contributor activity contains an invalid author."
+                )
+            self._nonnegative_integer(
+                contributor.get("total"), "contributor activity total"
+            )
+            weeks = contributor.get("weeks")
+            if not isinstance(weeks, list):
+                raise GitHubInvalidResponseError(
+                    "GitHub contributor activity contains invalid weeks."
+                )
+            for week in weeks:
+                if not isinstance(week, dict):
+                    raise GitHubInvalidResponseError(
+                        "GitHub contributor activity contains an invalid week."
+                    )
+                for field in ("w", "a", "d", "c"):
+                    self._nonnegative_integer(
+                        week.get(field),
+                        f"contributor activity {field}",
+                    )
+        return payload
+
+    def _transform_participation(self, payload):
+        if not isinstance(payload, dict):
+            raise GitHubInvalidResponseError(
+                "GitHub participation data must be an object."
+            )
+        for field in ("all", "owner"):
+            values = payload.get(field)
+            if not isinstance(values, list):
+                raise GitHubInvalidResponseError(
+                    f"GitHub participation contains invalid {field} data."
+                )
+            for value in values:
+                self._nonnegative_integer(value, f"participation {field}")
+        return payload
+
+    def _transform_punch_card(self, payload):
+        if not isinstance(payload, list):
+            raise GitHubInvalidResponseError(
+                "GitHub punch card data must be a list."
+            )
+        for entry in payload:
+            if not isinstance(entry, list) or len(entry) != 3:
+                raise GitHubInvalidResponseError(
+                    "GitHub punch card contains an invalid entry."
+                )
+            day, hour, commits = entry
+            self._nonnegative_integer(day, "punch card day")
+            self._nonnegative_integer(hour, "punch card hour")
+            self._nonnegative_integer(commits, "punch card commits")
+            if day > 6 or hour > 23:
+                raise GitHubInvalidResponseError(
+                    "GitHub punch card contains an invalid day or hour."
+                )
+        return payload
+
     def _transform_actor(self, payload, context):
         if payload is None:
             return None, None, None
@@ -1486,6 +1683,13 @@ class GitHubRepositoryService:
 
     def _nonnegative_integer(self, value, field):
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise GitHubInvalidResponseError(
+                f"GitHub data contains invalid {field}."
+            )
+        return value
+
+    def _integer(self, value, field):
+        if isinstance(value, bool) or not isinstance(value, int):
             raise GitHubInvalidResponseError(
                 f"GitHub data contains invalid {field}."
             )
